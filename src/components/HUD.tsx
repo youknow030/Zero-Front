@@ -22,7 +22,7 @@ interface HUDProps {
   onTogglePause: () => void;
 }
 
-export const HUD: React.FC<HUDProps> = ({
+export const HUD: React.FC<HUDProps> = React.memo(({
   playerStats,
   currentWeapon,
   allWeapons,
@@ -509,4 +509,4 @@ export const HUD: React.FC<HUDProps> = ({
       </div>
     </div>
   );
-};
+});

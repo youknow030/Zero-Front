@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { WeaponConfig, PlayerStats, Enemy, MissionChapter, RadioCommsMessage } from '../types/game';
 import { buildZeroFrontArena, ArenaObstacle, ExplosiveBarrel } from './Environment3D';
 import { createProceduralWeaponModel } from './Weapon3D';
-import { createEnemyModel, EnemyMeshWrapper, createLaserBullet, EnemyLaserBullet } from './Enemies3D';
+import { createEnemyModel, EnemyMeshWrapper, LaserBulletPool } from './Enemies3D';
 import { sound } from '../utils/audio';
 import { HUD } from '../components/HUD';
 import { CommsDialog } from '../components/CommsDialog';
@@ -44,6 +44,38 @@ export const FPSGame: React.FC<FPSGameProps> = ({
   const mountRef = useRef<HTMLDivElement | null>(null);
   const switchWeaponRef = useRef<(idx: number) => void>(() => {});
 
+  // High-performance Direct DOM Refs for instant hit feedback with ZERO React re-renders
+  const hurtOverlayRef = useRef<HTMLDivElement | null>(null);
+  const hurtTimerRef = useRef<number | null>(null);
+  const hitMarkerRef = useRef<HTMLDivElement | null>(null);
+  const hitMarkerTextRef = useRef<HTMLDivElement | null>(null);
+  const hitMarkerTimerRef = useRef<number | null>(null);
+
+  const triggerHurtFlash = (isCritical: boolean = false) => {
+    if (hurtOverlayRef.current) {
+      hurtOverlayRef.current.style.opacity = isCritical ? '0.5' : '0.25';
+      if (hurtTimerRef.current) window.clearTimeout(hurtTimerRef.current);
+      hurtTimerRef.current = window.setTimeout(() => {
+        if (hurtOverlayRef.current) hurtOverlayRef.current.style.opacity = '0';
+      }, 150);
+    }
+  };
+
+  const triggerHitMarkerEffect = (isHeadshot: boolean, damage: number) => {
+    sound.playHitMarker(isHeadshot);
+    if (hitMarkerRef.current && hitMarkerTextRef.current) {
+      hitMarkerTextRef.current.textContent = isHeadshot ? `CRIT -${damage}` : `-${damage}`;
+      hitMarkerTextRef.current.className = `absolute -top-7 left-1/2 -translate-x-1/2 font-orbitron font-extrabold text-sm tracking-wider ${
+        isHeadshot ? 'text-amber-300 drop-shadow-[0_0_8px_#f59e0b]' : 'text-red-400 drop-shadow-[0_0_6px_#ef4444]'
+      }`;
+      hitMarkerRef.current.style.opacity = '1';
+      if (hitMarkerTimerRef.current) window.clearTimeout(hitMarkerTimerRef.current);
+      hitMarkerTimerRef.current = window.setTimeout(() => {
+        if (hitMarkerRef.current) hitMarkerRef.current.style.opacity = '0';
+      }, 200);
+    }
+  };
+
   // Combat Session Key for instant in-memory restart without page reload
   const [combatSessionKey, setCombatSessionKey] = useState(0);
 
@@ -58,8 +90,6 @@ export const FPSGame: React.FC<FPSGameProps> = ({
   const [isAds, setIsAds] = useState(false);
   const [isReloading, setIsReloading] = useState(false);
   const [reloadProgress, setReloadProgress] = useState(0);
-  const [hitMarker, setHitMarker] = useState<{ visible: boolean; isHeadshot: boolean; damage: number } | null>(null);
-  const [hurtFlash, setHurtFlash] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
   const [isGameOver, setIsGameOver] = useState(false);
   const [isMissionComplete, setIsMissionComplete] = useState(false);
@@ -240,7 +270,7 @@ export const FPSGame: React.FC<FPSGameProps> = ({
 
     // Spawn Enemies accurately according to mission composition
     const enemiesWrappers: EnemyMeshWrapper[] = [];
-    const laserBullets: EnemyLaserBullet[] = [];
+    const laserBulletPool = new LaserBulletPool(scene, 45);
     const totalCount = mission.targetCount;
 
     // Build list of enemy types based on mission specification
@@ -378,7 +408,6 @@ export const FPSGame: React.FC<FPSGameProps> = ({
 
     // Dynamic wave reinforcement queue: cap initial active arena enemies to prevent congestion
     const MAX_ACTIVE_ENEMIES = Math.min(12, totalCount);
-    const reinforcementQueue: Enemy[] = [];
 
     // Ensure boss is in the active initial batch if present
     const bossIdx = allEnemiesData.findIndex((e) => e.type === 'titan_boss');
@@ -387,43 +416,45 @@ export const FPSGame: React.FC<FPSGameProps> = ({
       allEnemiesData.unshift(bossData);
     }
 
+    // Pre-spawn and pre-warm ALL enemy models upfront in scene to eliminate WebGL shader compilation stutter
     for (let i = 0; i < allEnemiesData.length; i++) {
-      if (i < MAX_ACTIVE_ENEMIES) {
-        const wrapper = createEnemyModel(allEnemiesData[i]);
-        scene.add(wrapper.group);
-        enemiesWrappers.push(wrapper);
-      } else {
-        reinforcementQueue.push(allEnemiesData[i]);
+      const isInitialActive = i < MAX_ACTIVE_ENEMIES;
+      const wrapper = createEnemyModel(allEnemiesData[i]);
+      if (!isInitialActive) {
+        wrapper.group.visible = false;
+        wrapper.group.position.set(0, -100, 0);
       }
+      scene.add(wrapper.group);
+      enemiesWrappers.push(wrapper);
     }
 
-    // Function to warp in reinforcements dynamically as enemies are eliminated
+    // Single pre-allocated reusable warp flash light
+    const warpLight = new THREE.PointLight(0x00f0ff, 0, 14);
+    warpLight.position.set(0, -100, 0);
+    scene.add(warpLight);
+    let warpTimer: number | null = null;
+
+    // Function to activate pre-warmed reinforcements dynamically as enemies are eliminated
     const spawnNextReinforcement = () => {
-      if (reinforcementQueue.length === 0) return;
-      const nextEnemyData = reinforcementQueue.shift()!;
-      // Pick dynamic spawn position on perimeter
+      const inactive = enemiesWrappers.find((w) => !w.group.visible && w.data.hp > 0);
+      if (!inactive) return;
+
       const spawnAngle = Math.random() * Math.PI * 2;
       const spawnDist = 18 + Math.random() * 8;
-      nextEnemyData.x = camera.position.x + Math.sin(spawnAngle) * spawnDist;
-      nextEnemyData.z = camera.position.z - Math.cos(spawnAngle) * spawnDist;
+      inactive.data.x = camera.position.x + Math.sin(spawnAngle) * spawnDist;
+      inactive.data.z = camera.position.z - Math.cos(spawnAngle) * spawnDist;
+      inactive.group.position.set(inactive.data.x, 0, inactive.data.z);
+      inactive.group.visible = true;
 
-      const newWrapper = createEnemyModel(nextEnemyData);
-      scene.add(newWrapper.group);
-      enemiesWrappers.push(newWrapper);
-
-      // Reinforcement warp light flash
-      const warpLight = new THREE.PointLight(0x00f0ff, 4, 12);
-      warpLight.position.set(nextEnemyData.x, 1.5, nextEnemyData.z);
-      scene.add(warpLight);
-      setTimeout(() => {
-        scene.remove(warpLight);
-        warpLight.dispose();
-      }, 350);
-
-      setEnemiesList(enemiesWrappers.map((w) => w.data));
+      warpLight.position.set(inactive.data.x, 1.5, inactive.data.z);
+      warpLight.intensity = 3.5;
+      if (warpTimer) window.clearTimeout(warpTimer);
+      warpTimer = window.setTimeout(() => {
+        warpLight.intensity = 0;
+      }, 300);
     };
 
-    setEnemiesList(enemiesWrappers.map((w) => w.data));
+    setEnemiesList(enemiesWrappers.filter((w) => w.group.visible).map((w) => w.data));
 
     // Pointer Lock & Mouse Look Controls
     const onMouseMove = (e: MouseEvent) => {
@@ -794,13 +825,8 @@ export const FPSGame: React.FC<FPSGameProps> = ({
 
         if (totalShotDmg > 0 || barrelHits.size > 0) {
           s.shotsHit += 1;
-          sound.playHitMarker(anyHeadshot);
-          setHitMarker({
-            visible: true,
-            isHeadshot: anyHeadshot,
-            damage: totalShotDmg > 0 ? totalShotDmg : Math.round(curW.baseStats.damage * 0.8),
-          });
-          setTimeout(() => setHitMarker(null), 320);
+          const displayDmg = totalShotDmg > 0 ? totalShotDmg : Math.round(curW.baseStats.damage * 0.8);
+          triggerHitMarkerEffect(anyHeadshot, displayDmg);
         }
       } else {
         // 標準單發直射武器 (突擊步槍、衝鋒槍、狙擊步槍、手槍、能量武器)
@@ -817,7 +843,7 @@ export const FPSGame: React.FC<FPSGameProps> = ({
             const distMultiplier = getDistanceDamageMultiplier(curW.category, curW.id, hitDist);
             const appliedDmg = Math.round(curW.baseStats.damage * distMultiplier);
             b.hp -= appliedDmg;
-            sound.playHitMarker(false);
+            triggerHitMarkerEffect(false, appliedDmg);
             s.shotsHit += 1;
             barrelHit = true;
             if (b.hp <= 0) {
@@ -859,9 +885,7 @@ export const FPSGame: React.FC<FPSGameProps> = ({
     // Enemy Damage Calculation
     const damageEnemy = (ew: EnemyMeshWrapper, dmg: number, isHeadshot: boolean, triggerMarker: boolean = true) => {
       if (triggerMarker) {
-        sound.playHitMarker(isHeadshot);
-        setHitMarker({ visible: true, isHeadshot, damage: dmg });
-        setTimeout(() => setHitMarker(null), 300);
+        triggerHitMarkerEffect(isHeadshot, dmg);
       }
 
       ew.hitFlashTimer = 0.15;
@@ -876,7 +900,7 @@ export const FPSGame: React.FC<FPSGameProps> = ({
         ew.data.hp -= dmg;
       }
 
-      // Update 3D health bar
+      // Update 3D health bar directly in WebGL without React overhead
       const hpRatio = Math.max(0, ew.data.hp / ew.data.maxHp);
       if (ew.healthBarFill) {
         ew.healthBarFill.scale.x = hpRatio;
@@ -895,8 +919,11 @@ export const FPSGame: React.FC<FPSGameProps> = ({
         stateRef.current.enemiesKilled += 1;
         setEnemiesKilled(stateRef.current.enemiesKilled);
 
-        // Warp in next reinforcement from queue if available
+        // Warp in next reinforcement from pre-warmed queue if available
         spawnNextReinforcement();
+
+        // Sync radar enemies list only when an enemy dies
+        setEnemiesList(enemiesWrappers.filter((w) => w.group.visible).map((w) => w.data));
 
         // Radio comms trigger at 50%
         if (stateRef.current.enemiesKilled === Math.floor(stateRef.current.totalEnemies / 2)) {
@@ -916,8 +943,6 @@ export const FPSGame: React.FC<FPSGameProps> = ({
           handleVictory();
         }
       }
-
-      setEnemiesList([...enemiesWrappers.map((w) => w.data)]);
     };
 
     // Victory Handler
@@ -1229,8 +1254,7 @@ export const FPSGame: React.FC<FPSGameProps> = ({
 
               // Player blast damage
               sound.playPlayerHurt(s.playerStats.shield <= 0);
-              setHurtFlash(true);
-              setTimeout(() => setHurtFlash(false), 250);
+              triggerHurtFlash(s.playerStats.shield <= 0);
               s.shieldRegenCooldown = 4.5;
               if (s.playerStats.shield > 0) {
                 s.playerStats.shield = Math.max(0, s.playerStats.shield - ew.data.damage);
@@ -1238,11 +1262,11 @@ export const FPSGame: React.FC<FPSGameProps> = ({
                 s.playerStats.hp = Math.max(0, s.playerStats.hp - ew.data.damage);
                 if (s.playerStats.hp <= 0) {
                   s.isGameOver = true;
+                  setGameOverReason('hp_zero');
                   setIsGameOver(true);
                   document.exitPointerLock?.();
                 }
               }
-              setHudStats({ ...s.playerStats });
 
               // Chain detonation on nearby barrels
               explosiveBarrels.forEach((b) => {
@@ -1260,7 +1284,7 @@ export const FPSGame: React.FC<FPSGameProps> = ({
               if (stateRef.current.enemiesKilled >= stateRef.current.totalEnemies) {
                 handleVictory();
               }
-              setEnemiesList([...enemiesWrappers.map((w) => w.data)]);
+              setEnemiesList(enemiesWrappers.filter((w) => w.group.visible).map((w) => w.data));
               return;
             }
           }
@@ -1293,9 +1317,7 @@ export const FPSGame: React.FC<FPSGameProps> = ({
               ew.data.attackCooldown = 2.8 + Math.random() * 0.8;
               _muzzlePos.copy(ew.group.position);
               _muzzlePos.y += 1.45;
-              const bullet = createLaserBullet(_muzzlePos, camera.position, ew.data.damage, 0xff0044, 52);
-              scene.add(bullet.mesh);
-              laserBullets.push(bullet);
+              laserBulletPool.fire(_muzzlePos, camera.position, ew.data.damage, 0xff0044, 52);
               sound.playGunshot('SR-12');
             }
           }
@@ -1363,9 +1385,7 @@ export const FPSGame: React.FC<FPSGameProps> = ({
               ew.data.attackCooldown = 1.3 + Math.random() * 0.4;
               _muzzlePos.copy(ew.group.position);
               _muzzlePos.y += 1.1;
-              const bullet = createLaserBullet(_muzzlePos, camera.position, ew.data.damage, 0xaa22ff, 42);
-              scene.add(bullet.mesh);
-              laserBullets.push(bullet);
+              laserBulletPool.fire(_muzzlePos, camera.position, ew.data.damage, 0xaa22ff, 42);
               sound.playGunshot('Pulse-X');
             }
           }
@@ -1387,33 +1407,36 @@ export const FPSGame: React.FC<FPSGameProps> = ({
               ew.data.attackCooldown = ew.data.type === 'titan_boss' ? 0.75 : 1.8 + Math.random() * 0.5;
               _muzzlePos.copy(ew.group.position);
               _muzzlePos.y += 1.3;
-              const bullet = createLaserBullet(
+              laserBulletPool.fire(
                 _muzzlePos,
                 camera.position,
                 ew.data.damage,
-                ew.data.type === 'titan_boss' ? 0xff0044 : 0xff1e00
+                ew.data.type === 'titan_boss' ? 0xff0044 : 0xff1e00,
+                38
               );
-              scene.add(bullet.mesh);
-              laserBullets.push(bullet);
               sound.playGunshot('Pulse-X');
             }
           }
         }
       });
 
-      // 9. Update Enemy Laser Projectiles
-      for (let i = laserBullets.length - 1; i >= 0; i--) {
-        const b = laserBullets[i];
+      // 9. Update Enemy Laser Projectiles via Zero-Allocation Object Pool
+      for (let i = 0; i < laserBulletPool.bullets.length; i++) {
+        const b = laserBulletPool.bullets[i];
+        if (!b.active) continue;
+
         const step = b.speed * delta;
         b.mesh.position.addScaledVector(b.direction, step);
         b.distanceTraveled += step;
 
         // Check Hit on Player
         if (b.mesh.position.distanceTo(camera.position) < 1.2) {
+          b.active = false;
+          b.mesh.visible = false;
+
           // Player hit!
           sound.playPlayerHurt(s.playerStats.shield <= 0);
-          setHurtFlash(true);
-          setTimeout(() => setHurtFlash(false), 200);
+          triggerHurtFlash(s.playerStats.shield <= 0);
 
           s.shieldRegenCooldown = 4.0; // Reset shield regen timer
 
@@ -1428,17 +1451,13 @@ export const FPSGame: React.FC<FPSGameProps> = ({
               document.exitPointerLock?.();
             }
           }
-          setHudStats({ ...s.playerStats });
-
-          scene.remove(b.mesh);
-          laserBullets.splice(i, 1);
           continue;
         }
 
         // Max range remove
         if (b.distanceTraveled >= b.maxDistance) {
-          scene.remove(b.mesh);
-          laserBullets.splice(i, 1);
+          b.active = false;
+          b.mesh.visible = false;
         }
       }
 
@@ -1472,6 +1491,7 @@ export const FPSGame: React.FC<FPSGameProps> = ({
       renderer.domElement.removeEventListener('click', onClickCanvas);
       renderer.domElement.removeEventListener('contextmenu', onContextMenu);
       document.exitPointerLock?.();
+      laserBulletPool.dispose();
       renderer.dispose();
       if (mount && renderer.domElement.parentElement === mount) {
         mount.removeChild(renderer.domElement);
@@ -1512,6 +1532,30 @@ export const FPSGame: React.FC<FPSGameProps> = ({
       {/* 3D WebGL Canvas Mount Container */}
       <div ref={mountRef} className="w-full h-full cursor-crosshair" />
 
+      {/* High-Performance Direct DOM Red Hurt Flash Screen Vignette */}
+      <div
+        ref={hurtOverlayRef}
+        className="absolute inset-0 bg-red-600/35 pointer-events-none transition-opacity duration-150 ease-out opacity-0 z-30"
+        style={{ willChange: 'opacity' }}
+      />
+
+      {/* High-Performance Direct DOM Hit Marker & Damage Popup */}
+      <div
+        ref={hitMarkerRef}
+        className="absolute inset-0 flex items-center justify-center pointer-events-none transition-opacity duration-150 ease-out opacity-0 z-30"
+        style={{ willChange: 'opacity' }}
+      >
+        <div className="relative">
+          <div className="w-8 h-8 relative animate-ping text-red-500">
+            <div className="absolute inset-0 rotate-45 border-2 border-current" />
+          </div>
+          <div
+            ref={hitMarkerTextRef}
+            className="absolute -top-7 left-1/2 -translate-x-1/2 font-orbitron font-extrabold text-sm tracking-wider text-red-400 drop-shadow-[0_0_6px_#ef4444]"
+          />
+        </div>
+      </div>
+
       {/* Tactical Sci-Fi HUD */}
       <HUD
         playerStats={hudStats}
@@ -1526,8 +1570,8 @@ export const FPSGame: React.FC<FPSGameProps> = ({
         isAds={isAds}
         isReloading={isReloading}
         reloadProgress={reloadProgress}
-        hitMarker={hitMarker}
-        hurtFlash={hurtFlash}
+        hitMarker={null}
+        hurtFlash={false}
         onSelectWeapon={(idx) => switchWeaponRef.current(idx)}
         onTogglePause={() => setIsPaused((prev) => !prev)}
       />

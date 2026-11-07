@@ -438,6 +438,24 @@ export function createEnemyModel(enemy: Enemy): EnemyMeshWrapper {
   };
 }
 
+// Shared geometry & materials for enemy laser bolts to prevent runtime WebGL reallocations
+const sharedLaserGeom = new THREE.CylinderGeometry(0.04, 0.04, 0.65, 6);
+sharedLaserGeom.rotateX(Math.PI / 2);
+
+const laserMaterials: Record<number, THREE.MeshBasicMaterial> = {
+  0xff1e00: new THREE.MeshBasicMaterial({ color: 0xff1e00 }),
+  0xaa22ff: new THREE.MeshBasicMaterial({ color: 0xaa22ff }),
+  0xff0044: new THREE.MeshBasicMaterial({ color: 0xff0044 }),
+  0xff1144: new THREE.MeshBasicMaterial({ color: 0xff1144 }),
+};
+
+function getLaserMaterial(color: number): THREE.MeshBasicMaterial {
+  if (!laserMaterials[color]) {
+    laserMaterials[color] = new THREE.MeshBasicMaterial({ color });
+  }
+  return laserMaterials[color];
+}
+
 // Laser Projectile Mesh for Enemy Attacks
 export interface EnemyLaserBullet {
   mesh: THREE.Mesh;
@@ -446,6 +464,60 @@ export interface EnemyLaserBullet {
   damage: number;
   distanceTraveled: number;
   maxDistance: number;
+  active: boolean;
+}
+
+export class LaserBulletPool {
+  public bullets: EnemyLaserBullet[] = [];
+  private scene: THREE.Scene;
+
+  constructor(scene: THREE.Scene, size: number = 45) {
+    this.scene = scene;
+    for (let i = 0; i < size; i++) {
+      const mesh = new THREE.Mesh(sharedLaserGeom, laserMaterials[0xff1e00]);
+      mesh.visible = false;
+      this.scene.add(mesh);
+      this.bullets.push({
+        mesh,
+        direction: new THREE.Vector3(),
+        speed: 38,
+        damage: 15,
+        distanceTraveled: 0,
+        maxDistance: 75,
+        active: false,
+      });
+    }
+  }
+
+  public fire(
+    startPos: THREE.Vector3,
+    targetPos: THREE.Vector3,
+    damage: number = 15,
+    color: number = 0xff1144,
+    speed: number = 38
+  ): EnemyLaserBullet | null {
+    const b = this.bullets.find((bullet) => !bullet.active);
+    if (!b) return null;
+
+    b.active = true;
+    b.damage = damage;
+    b.speed = speed;
+    b.distanceTraveled = 0;
+    b.maxDistance = 75;
+    b.mesh.material = getLaserMaterial(color);
+    b.mesh.position.copy(startPos);
+    b.direction.subVectors(targetPos, startPos).normalize();
+    b.mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, -1), b.direction);
+    b.mesh.visible = true;
+    return b;
+  }
+
+  public dispose() {
+    this.bullets.forEach((b) => {
+      this.scene.remove(b.mesh);
+    });
+    this.bullets = [];
+  }
 }
 
 export function createLaserBullet(
@@ -456,11 +528,8 @@ export function createLaserBullet(
   speed: number = 38
 ): EnemyLaserBullet {
   const dir = new THREE.Vector3().subVectors(targetPos, startPos).normalize();
-
-  const geom = new THREE.CylinderGeometry(0.04, 0.04, 0.65, 8);
-  geom.rotateX(Math.PI / 2);
-  const mat = new THREE.MeshBasicMaterial({ color });
-  const mesh = new THREE.Mesh(geom, mat);
+  const mat = getLaserMaterial(color);
+  const mesh = new THREE.Mesh(sharedLaserGeom, mat);
   mesh.position.copy(startPos);
   mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, -1), dir);
 
@@ -471,5 +540,6 @@ export function createLaserBullet(
     damage,
     distanceTraveled: 0,
     maxDistance: 75,
+    active: true,
   };
 }

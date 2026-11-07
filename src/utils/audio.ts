@@ -10,6 +10,8 @@ class SoundEngine {
   private bgmGain: GainNode | null = null;
   private isBgmPlaying = false;
   private bgmNodes: { osc: OscillatorNode; gain: GainNode }[] = [];
+  private shotNoiseBuffer: AudioBuffer | null = null;
+  private explosionNoiseBuffer: AudioBuffer | null = null;
 
   private init() {
     if (!this.ctx) {
@@ -26,6 +28,22 @@ class SoundEngine {
       this.bgmGain = this.ctx.createGain();
       this.bgmGain.gain.setValueAtTime(0.35, this.ctx.currentTime);
       this.bgmGain.connect(this.masterGain);
+
+      // Pre-render noise buffers ONCE to prevent runtime audio synthesis CPU stalls & GC stutter
+      const sampleRate = this.ctx.sampleRate;
+      const shotLen = Math.floor(sampleRate * 0.25);
+      this.shotNoiseBuffer = this.ctx.createBuffer(1, shotLen, sampleRate);
+      const shotData = this.shotNoiseBuffer.getChannelData(0);
+      for (let i = 0; i < shotLen; i++) {
+        shotData[i] = (Math.random() * 2 - 1) * Math.exp(-i / (sampleRate * 0.04));
+      }
+
+      const expLen = Math.floor(sampleRate * 0.6);
+      this.explosionNoiseBuffer = this.ctx.createBuffer(1, expLen, sampleRate);
+      const expData = this.explosionNoiseBuffer.getChannelData(0);
+      for (let i = 0; i < expLen; i++) {
+        expData[i] = (Math.random() * 2 - 1) * Math.exp(-i / (sampleRate * 0.12));
+      }
     }
     if (this.ctx.state === 'suspended') {
       this.ctx.resume();
@@ -64,16 +82,9 @@ class SoundEngine {
       return;
     }
 
-    // Noise buffer for mechanical shot blast
-    const bufferSize = this.ctx.sampleRate * 0.25;
-    const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < bufferSize; i++) {
-      data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (this.ctx.sampleRate * 0.04));
-    }
-
+    // Use pre-rendered noise buffer without re-allocating or running Math.random() loops in real-time
     const noise = this.ctx.createBufferSource();
-    noise.buffer = buffer;
+    noise.buffer = this.shotNoiseBuffer;
 
     // Filter
     const filter = this.ctx.createBiquadFilter();
@@ -136,15 +147,8 @@ class SoundEngine {
     if (!this.ctx || !this.sfxGain) return;
     const now = this.ctx.currentTime;
 
-    const bufferSize = this.ctx.sampleRate * 0.6;
-    const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < bufferSize; i++) {
-      data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (this.ctx.sampleRate * 0.12));
-    }
-
     const noise = this.ctx.createBufferSource();
-    noise.buffer = buffer;
+    noise.buffer = this.explosionNoiseBuffer;
 
     const filter = this.ctx.createBiquadFilter();
     filter.type = 'lowpass';
