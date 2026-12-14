@@ -39,13 +39,15 @@ export function createProceduralWeaponModel(
     roughness: 0.85,
   });
 
-  const opticGlassMat = new THREE.MeshPhysicalMaterial({
+  const opticGlassMat = new THREE.MeshStandardMaterial({
     color: new THREE.Color('#00f0ff'),
-    transmission: 0.85,
-    opacity: 0.45,
-    transparent: true,
+    emissive: new THREE.Color('#007799'),
+    emissiveIntensity: 0.75,
+    metalness: 0.85,
     roughness: 0.1,
-    ior: 1.5,
+    opacity: 0.36,
+    transparent: true,
+    depthWrite: false,
   });
 
   // Base dimensions vary by weapon

@@ -380,3 +380,24 @@ export const WEAPON_SKINS: WeaponSkin[] = [
     unlocked: true,
   },
 ];
+
+export function cloneWeapons(source: WeaponConfig[] = INITIAL_WEAPONS): WeaponConfig[] {
+  return source.map((w) => ({
+    ...w,
+    baseStats: { ...w.baseStats },
+    attachments: { ...w.attachments },
+  }));
+}
+
+export function resetWeaponsAmmo(source: WeaponConfig[]): WeaponConfig[] {
+  return source.map((w) => {
+    const original = INITIAL_WEAPONS.find((iw) => iw.id === w.id);
+    return {
+      ...w,
+      baseStats: { ...w.baseStats },
+      attachments: { ...w.attachments },
+      currentMag: w.baseStats.magSize,
+      totalReserve: original ? original.totalReserve : w.maxReserve,
+    };
+  });
+}

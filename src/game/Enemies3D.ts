@@ -20,6 +20,69 @@ export interface EnemyMeshWrapper {
   stealthMaterials?: THREE.Material[];
 }
 
+const sharedArmorMats: Record<string, THREE.MeshStandardMaterial> = {};
+function getSharedArmorMat(key: string, color: number): THREE.MeshStandardMaterial {
+  if (!sharedArmorMats[key]) {
+    sharedArmorMats[key] = new THREE.MeshStandardMaterial({
+      color,
+      metalness: 0.85,
+      roughness: 0.3,
+    });
+  }
+  return sharedArmorMats[key];
+}
+
+const sharedJointMat = new THREE.MeshStandardMaterial({
+  color: 0x2e3846,
+  metalness: 0.6,
+  roughness: 0.5,
+});
+
+const sharedVisorMats: Record<number, THREE.MeshBasicMaterial> = {};
+function getSharedVisorMat(color: number): THREE.MeshBasicMaterial {
+  if (!sharedVisorMats[color]) {
+    sharedVisorMats[color] = new THREE.MeshBasicMaterial({ color });
+  }
+  return sharedVisorMats[color];
+}
+
+const sharedShieldEnergyMat = new THREE.MeshStandardMaterial({
+  color: 0x00f0ff,
+  emissive: 0x00a8cc,
+  emissiveIntensity: 0.65,
+  metalness: 0.2,
+  roughness: 0.15,
+  transparent: true,
+  opacity: 0.45,
+  depthWrite: false,
+});
+
+const sharedStealthBladeMat = new THREE.MeshBasicMaterial({ color: 0xaa22ff });
+const sharedKamikazeCoreMat = new THREE.MeshBasicMaterial({ color: 0xff4400, wireframe: true });
+const sharedMedicRingMat = new THREE.MeshStandardMaterial({
+  color: 0x00ff88,
+  metalness: 0.8,
+  emissive: 0x005522,
+});
+
+const sharedBgBarMat = new THREE.MeshBasicMaterial({ color: 0x111827, side: THREE.DoubleSide });
+const sharedFillBarMats: Record<number, THREE.MeshBasicMaterial> = {};
+function getSharedFillBarMat(color: number): THREE.MeshBasicMaterial {
+  if (!sharedFillBarMats[color]) {
+    sharedFillBarMats[color] = new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide });
+  }
+  return sharedFillBarMats[color];
+}
+
+const sharedBgBarGeomNormal = new THREE.PlaneGeometry(1.2, 0.12);
+const sharedBgBarGeomBoss = new THREE.PlaneGeometry(1.2 * 1.8, 0.12 * 1.5);
+const sharedFillBarGeomNormal = new THREE.PlaneGeometry(1.16, 0.09);
+sharedFillBarGeomNormal.translate(0.58, 0, 0);
+const sharedFillBarGeomBoss = new THREE.PlaneGeometry(1.16 * 1.8, 0.09 * 1.5);
+sharedFillBarGeomBoss.translate(0.58 * 1.8, 0, 0);
+
+const _bulletForward = new THREE.Vector3(0, 0, -1);
+
 export function createEnemyModel(enemy: Enemy): EnemyMeshWrapper {
   const group = new THREE.Group();
   group.position.set(enemy.x, enemy.y, enemy.z);
@@ -37,27 +100,11 @@ export function createEnemyModel(enemy: Enemy): EnemyMeshWrapper {
   const isBoss = enemy.type === 'titan_boss';
   const scale = isBoss ? 2.8 : enemy.type === 'heavy' ? 1.6 : enemy.type === 'kamikaze' ? 0.75 : 1.1;
 
-  // -------------------------------------------------------------
-  // Base Standard Materials
-  // -------------------------------------------------------------
-  const armorMat = new THREE.MeshStandardMaterial({
-    color: enemy.type === 'kamikaze' ? 0x2a1515 : enemy.type === 'support_medic' ? 0x112824 : 0x181c24,
-    metalness: 0.85,
-    roughness: 0.3,
-  });
+  // Shared materials eliminate redundant GPU shader program compilations & allow batching
+  const armorColor = enemy.type === 'kamikaze' ? 0x2a1515 : enemy.type === 'support_medic' ? 0x112824 : 0x181c24;
+  const armorMat = getSharedArmorMat(enemy.type, armorColor);
+  const jointMat = sharedJointMat;
 
-  const jointMat = new THREE.MeshStandardMaterial({
-    color: 0x2e3846,
-    metalness: 0.6,
-    roughness: 0.5,
-  });
-
-  // Visor color:
-  // - titan_boss: vibrant neon crimson
-  // - kamikaze: intense hazard amber/orange
-  // - support_medic: bright emerald healing green
-  // - sniper: piercing ruby red
-  // - stealth: ultraviolet purple / cyan
   const visorColor =
     enemy.type === 'titan_boss'
       ? 0xff0044
@@ -71,9 +118,7 @@ export function createEnemyModel(enemy: Enemy): EnemyMeshWrapper {
       ? 0xff0033
       : 0xff1e00;
 
-  const visorMat = new THREE.MeshBasicMaterial({
-    color: visorColor,
-  });
+  const visorMat = getSharedVisorMat(visorColor);
 
   // -------------------------------------------------------------
   // BRANCH BY ENEMY ARCHETYPE
@@ -98,18 +143,9 @@ export function createEnemyModel(enemy: Enemy): EnemyMeshWrapper {
 
     // Pulsing glowing explosive core
     const coreGeom = new THREE.IcosahedronGeometry(0.35 * scale, 1);
-    const coreMat = new THREE.MeshBasicMaterial({
-      color: 0xff4400,
-      wireframe: true,
-    });
-    kamikazeCore = new THREE.Mesh(coreGeom, coreMat);
+    kamikazeCore = new THREE.Mesh(coreGeom, sharedKamikazeCoreMat);
     kamikazeCore.position.set(0, 0.6 * scale, 0);
     group.add(kamikazeCore);
-
-    // Hazard blinking light
-    eyeLight = new THREE.PointLight(0xff5500, 2.5, 6 * scale);
-    eyeLight.position.set(0, 0.7 * scale, 0);
-    group.add(eyeLight);
 
     // 4 Quadruped Arachnid articulated legs
     for (let legIdx = 0; legIdx < 4; legIdx++) {
@@ -156,20 +192,10 @@ export function createEnemyModel(enemy: Enemy): EnemyMeshWrapper {
     // Twin horizontal rotating anti-grav rings
     medicRotor = new THREE.Group();
     const ringGeom = new THREE.TorusGeometry(0.65 * scale, 0.04 * scale, 8, 24);
-    const ringMat = new THREE.MeshStandardMaterial({
-      color: 0x00ff88,
-      metalness: 0.8,
-      emissive: 0x005522,
-    });
-    const ring1 = new THREE.Mesh(ringGeom, ringMat);
+    const ring1 = new THREE.Mesh(ringGeom, sharedMedicRingMat);
     ring1.rotation.x = Math.PI / 2;
     medicRotor.add(ring1);
     hoverGroup.add(medicRotor);
-
-    // Green beacon light
-    eyeLight = new THREE.PointLight(0x00ff88, 2.0, 9 * scale);
-    eyeLight.position.set(0, 0.2 * scale, 0);
-    hoverGroup.add(eyeLight);
 
     // Healing nanite emitter dish below
     const dishGeom = new THREE.ConeGeometry(0.25 * scale, 0.3 * scale, 12);
@@ -183,14 +209,15 @@ export function createEnemyModel(enemy: Enemy): EnemyMeshWrapper {
     // =========================================================
     // STEALTH (光學迷彩幽靈機) - Shimmering semi-transparent infiltrator
     // =========================================================
-    const cloakMat = new THREE.MeshPhysicalMaterial({
-      color: 0x221144,
-      metalness: 0.2,
-      roughness: 0.1,
-      transmission: 0.85,
+    const cloakMat = new THREE.MeshStandardMaterial({
+      color: 0x3b1f6e,
+      emissive: 0x4c1d95,
+      emissiveIntensity: 0.45,
+      metalness: 0.35,
+      roughness: 0.2,
       transparent: true,
       opacity: 0.35,
-      reflectivity: 0.8,
+      depthWrite: false,
     });
     stealthMaterials.push(cloakMat);
 
@@ -213,16 +240,11 @@ export function createEnemyModel(enemy: Enemy): EnemyMeshWrapper {
     stealthVisor.position.set(0, 1.75 * scale, 0.2 * scale);
     group.add(stealthVisor);
 
-    eyeLight = new THREE.PointLight(0xaa44ff, 1.2, 5 * scale);
-    eyeLight.position.set(0, 1.75 * scale, 0.3 * scale);
-    group.add(eyeLight);
-
     // Dual Glowing Plasma Blades
     [-0.45 * scale, 0.45 * scale].forEach((sideX) => {
       const bladeGeom = new THREE.BoxGeometry(0.04 * scale, 0.7 * scale, 0.08 * scale);
       bladeGeom.rotateX(Math.PI / 3);
-      const bladeMat = new THREE.MeshBasicMaterial({ color: 0xaa22ff });
-      const blade = new THREE.Mesh(bladeGeom, bladeMat);
+      const blade = new THREE.Mesh(bladeGeom, sharedStealthBladeMat);
       blade.position.set(sideX, 1.0 * scale, 0.4 * scale);
       group.add(blade);
     });
@@ -264,10 +286,6 @@ export function createEnemyModel(enemy: Enemy): EnemyMeshWrapper {
     const ant = new THREE.Mesh(antGeom, jointMat);
     ant.position.set(0.15 * scale, 2.25 * scale, -0.1 * scale);
     group.add(ant);
-
-    eyeLight = new THREE.PointLight(0xff0033, 2.0, 9 * scale);
-    eyeLight.position.set(0, 1.95 * scale, 0.4 * scale);
-    group.add(eyeLight);
 
     // Heavy High-Velocity Anti-Materiel Rail Sniper Rifle on right arm
     const rifleBarrelGeom = new THREE.CylinderGeometry(0.06 * scale, 0.06 * scale, 1.5 * scale, 10);
@@ -331,10 +349,6 @@ export function createEnemyModel(enemy: Enemy): EnemyMeshWrapper {
     visor.position.set(0, 1.8 * scale, 0.23 * scale);
     group.add(visor);
 
-    eyeLight = new THREE.PointLight(enemy.type === 'titan_boss' ? 0xff0044 : 0xff2a00, 1.8, 8 * scale);
-    eyeLight.position.set(0, 1.8 * scale, 0.4 * scale);
-    group.add(eyeLight);
-
     // 3. Arms / Weapons
     [-0.55 * scale, 0.55 * scale].forEach((sideX) => {
       const shoulderGeom = new THREE.BoxGeometry(0.28 * scale, 0.25 * scale, 0.35 * scale);
@@ -357,15 +371,8 @@ export function createEnemyModel(enemy: Enemy): EnemyMeshWrapper {
 
     // 4. Force Shield for Shield Bot & Boss
     if (enemy.type === 'shield' || isBoss) {
-      const shieldEnergyMat = new THREE.MeshPhysicalMaterial({
-        color: 0x00f0ff,
-        transmission: 0.8,
-        transparent: true,
-        opacity: 0.55,
-        roughness: 0.1,
-      });
       const sGeom = new THREE.BoxGeometry(1.6 * scale, 1.6 * scale, 0.06);
-      shieldMesh = new THREE.Mesh(sGeom, shieldEnergyMat);
+      shieldMesh = new THREE.Mesh(sGeom, sharedShieldEnergyMat);
       shieldMesh.position.set(0, 1.3 * scale, 0.7 * scale);
       group.add(shieldMesh);
     }
@@ -392,13 +399,9 @@ export function createEnemyModel(enemy: Enemy): EnemyMeshWrapper {
   const healthBarGroup = new THREE.Group();
   healthBarGroup.position.set(0, barY, 0);
 
-  const bgBarGeom = new THREE.PlaneGeometry(1.2 * (isBoss ? 1.8 : 1), 0.12 * (isBoss ? 1.5 : 1));
-  const bgBarMat = new THREE.MeshBasicMaterial({ color: 0x111827, side: THREE.DoubleSide });
-  const bgBar = new THREE.Mesh(bgBarGeom, bgBarMat);
+  const bgBar = new THREE.Mesh(isBoss ? sharedBgBarGeomBoss : sharedBgBarGeomNormal, sharedBgBarMat);
   healthBarGroup.add(bgBar);
 
-  const fillBarGeom = new THREE.PlaneGeometry(1.16 * (isBoss ? 1.8 : 1), 0.09 * (isBoss ? 1.5 : 1));
-  fillBarGeom.translate(0.58 * (isBoss ? 1.8 : 1), 0, 0); // anchor left
   const fillBarColor =
     isBoss
       ? 0xff0055
@@ -410,11 +413,10 @@ export function createEnemyModel(enemy: Enemy): EnemyMeshWrapper {
       ? 0xbf55ec
       : 0x00f0ff;
 
-  const fillBarMat = new THREE.MeshBasicMaterial({
-    color: fillBarColor,
-    side: THREE.DoubleSide,
-  });
-  const healthBarFill = new THREE.Mesh(fillBarGeom, fillBarMat);
+  const healthBarFill = new THREE.Mesh(
+    isBoss ? sharedFillBarGeomBoss : sharedFillBarGeomNormal,
+    getSharedFillBarMat(fillBarColor)
+  );
   healthBarFill.position.set(-0.58 * (isBoss ? 1.8 : 1), 0, 0.002);
   healthBarGroup.add(healthBarFill);
 
@@ -507,7 +509,7 @@ export class LaserBulletPool {
     b.mesh.material = getLaserMaterial(color);
     b.mesh.position.copy(startPos);
     b.direction.subVectors(targetPos, startPos).normalize();
-    b.mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, -1), b.direction);
+    b.mesh.quaternion.setFromUnitVectors(_bulletForward, b.direction);
     b.mesh.visible = true;
     return b;
   }
@@ -531,7 +533,7 @@ export function createLaserBullet(
   const mat = getLaserMaterial(color);
   const mesh = new THREE.Mesh(sharedLaserGeom, mat);
   mesh.position.copy(startPos);
-  mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, -1), dir);
+  mesh.quaternion.setFromUnitVectors(_bulletForward, dir);
 
   return {
     mesh,

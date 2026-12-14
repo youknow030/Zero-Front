@@ -143,19 +143,18 @@ export const HUD: React.FC<HUDProps> = React.memo(({
           {isReflex && (
             <div className="relative flex items-center justify-center animate-in fade-in zoom-in-95 duration-100">
               {/* Reflex sight lens glass frame */}
-              <div className="w-52 h-40 rounded-2xl border-2 border-slate-700/80 bg-cyan-950/10 backdrop-blur-[0.5px] shadow-[0_0_25px_rgba(0,0,0,0.6),inset_0_0_15px_rgba(0,210,255,0.08)] flex items-center justify-center relative">
+              <div className="w-52 h-40 rounded-2xl border-2 border-slate-700/80 bg-cyan-950/15 shadow-[0_0_25px_rgba(0,0,0,0.6),inset_0_0_15px_rgba(0,210,255,0.08)] flex items-center justify-center relative">
                 {/* Thin lens rim reflection */}
                 <div className="absolute inset-1 rounded-xl border border-cyan-400/20" />
 
                 {/* Bright Glowing RED DOT */}
                 <div className="relative flex items-center justify-center">
-                  <div className="w-3 h-3 rounded-full bg-red-600/40 animate-ping absolute" />
                   <div className="w-2.5 h-2.5 rounded-full bg-red-500 shadow-[0_0_12px_#ff0033,0_0_4px_#ffffff] flex items-center justify-center">
                     <div className="w-1 h-1 rounded-full bg-white" />
                   </div>
                 </div>
 
-                <div className="absolute -top-6 text-[9px] font-orbitron tracking-widest text-red-400 font-bold bg-slate-950/80 px-2 py-0.5 rounded border border-red-500/30">
+                <div className="absolute -top-6 text-[9px] font-orbitron tracking-widest text-red-400 font-bold bg-slate-950/85 px-2 py-0.5 rounded border border-red-500/30">
                   2D REFLEX // RED DOT
                 </div>
               </div>
@@ -166,7 +165,7 @@ export const HUD: React.FC<HUDProps> = React.memo(({
           {isHolo && (
             <div className="relative flex items-center justify-center animate-in fade-in zoom-in-95 duration-100">
               {/* Holo sight rectangular window */}
-              <div className="w-60 h-48 rounded-xl border-2 border-slate-700/70 bg-cyan-950/15 backdrop-blur-[0.5px] shadow-[0_0_25px_rgba(0,0,0,0.5),inset_0_0_20px_rgba(0,210,255,0.1)] flex items-center justify-center relative">
+              <div className="w-60 h-48 rounded-xl border-2 border-slate-700/70 bg-cyan-950/20 shadow-[0_0_25px_rgba(0,0,0,0.5),inset_0_0_20px_rgba(0,210,255,0.1)] flex items-center justify-center relative">
                 {/* 65 MOA Holographic Ring */}
                 <div className="relative w-24 h-24 rounded-full border border-cyan-400/80 shadow-[0_0_12px_#00f0ff] flex items-center justify-center">
                   {/* Top, bottom, left, right tick marks */}
@@ -252,7 +251,7 @@ export const HUD: React.FC<HUDProps> = React.memo(({
 
       {/* TOP-LEFT: Mission Objective Card */}
       <div className="absolute top-4 left-5 max-w-sm pointer-events-auto">
-        <div className="sci-box p-3 border-l-4 border-l-cyan-400 bg-slate-950/85 backdrop-blur-md">
+        <div className="sci-box p-3 border-l-4 border-l-cyan-400 bg-slate-950/90">
           <div className="flex items-center gap-2 mb-1.5">
             <span className="w-2 h-2 rotate-45 bg-amber-400 shadow-[0_0_6px_#f59e0b]" />
             <h3 className="font-orbitron font-bold text-xs tracking-wider text-cyan-300">
@@ -277,15 +276,15 @@ export const HUD: React.FC<HUDProps> = React.memo(({
       <div className="absolute top-4 left-1/2 -translate-x-1/2 pointer-events-auto flex flex-col items-center gap-1.5 z-20">
         {/* Countdown Box */}
         <div
-          className={`px-4 py-1.5 rounded-lg border font-mono font-bold text-sm tracking-widest flex items-center gap-2.5 shadow-xl backdrop-blur-md transition-all ${
+          className={`px-4 py-1.5 rounded-lg border font-mono font-bold text-sm tracking-widest flex items-center gap-2.5 shadow-xl ${
             timeRemaining <= 30
-              ? 'bg-red-950/90 border-red-500 text-red-400 shadow-[0_0_25px_rgba(239,68,68,0.7)] animate-pulse scale-105'
+              ? 'bg-red-950/95 border-red-500 text-red-400 shadow-[0_0_20px_rgba(239,68,68,0.6)]'
               : timeRemaining <= 60
-              ? 'bg-amber-950/90 border-amber-500/80 text-amber-300 shadow-[0_0_15px_rgba(245,158,11,0.4)]'
-              : 'bg-slate-950/90 border-cyan-400/60 text-cyan-300 shadow-[0_0_15px_rgba(0,210,255,0.3)]'
+              ? 'bg-amber-950/95 border-amber-500/80 text-amber-300 shadow-[0_0_15px_rgba(245,158,11,0.4)]'
+              : 'bg-slate-950/95 border-cyan-400/60 text-cyan-300 shadow-[0_0_15px_rgba(0,210,255,0.3)]'
           }`}
         >
-          <Clock className={`w-4 h-4 ${timeRemaining <= 30 ? 'text-red-400 animate-spin' : 'text-cyan-400'}`} />
+          <Clock className={`w-4 h-4 ${timeRemaining <= 30 ? 'text-red-400' : 'text-cyan-400'}`} />
           <span className="text-xs text-slate-300 font-sans tracking-normal">作戰倒數</span>
           <span className="font-orbitron font-extrabold text-base tracking-wider">
             {`${String(Math.floor(timeRemaining / 60)).padStart(2, '0')}:${String(Math.max(0, timeRemaining % 60)).padStart(2, '0')}`}
@@ -293,7 +292,7 @@ export const HUD: React.FC<HUDProps> = React.memo(({
         </div>
 
         {/* Clear quota badge */}
-        <div className="px-3 py-0.5 rounded-full bg-slate-950/80 border border-cyan-500/30 text-[10px] font-orbitron text-cyan-300 flex items-center gap-2">
+        <div className="px-3 py-0.5 rounded-full bg-slate-950/90 border border-cyan-500/30 text-[10px] font-orbitron text-cyan-300 flex items-center gap-2">
           <span>殲敵進度</span>
           <span className="text-amber-300 font-bold font-mono">
             {enemiesKilled} / {totalEnemies} 機
@@ -311,9 +310,9 @@ export const HUD: React.FC<HUDProps> = React.memo(({
         <RadarMap playerPos={playerPos} enemies={enemies} />
         <div className="flex items-center gap-2">
           {/* Real-time FPS & Fluidity Badge */}
-          <div className="px-2 py-0.5 rounded bg-slate-950/85 border border-cyan-500/30 text-[10px] font-mono flex items-center gap-1.5 shadow-sm">
+          <div className="px-2 py-0.5 rounded bg-slate-950/90 border border-cyan-500/30 text-[10px] font-mono flex items-center gap-1.5 shadow-sm">
             <span
-              className={`w-1.5 h-1.5 rounded-full animate-pulse ${
+              className={`w-1.5 h-1.5 rounded-full ${
                 fps >= 55 ? 'bg-emerald-400 shadow-[0_0_6px_#10b981]' : fps >= 30 ? 'bg-amber-400' : 'bg-red-400'
               }`}
             />
@@ -322,7 +321,7 @@ export const HUD: React.FC<HUDProps> = React.memo(({
           </div>
           <button
             onClick={onTogglePause}
-            className="sci-btn px-3 py-1 bg-slate-900/90 hover:bg-cyan-950 border border-cyan-500/40 text-[11px] font-orbitron text-cyan-300 flex items-center gap-1.5 cursor-pointer"
+            className="sci-btn px-3 py-1 bg-slate-900/95 hover:bg-cyan-950 border border-cyan-500/40 text-[11px] font-orbitron text-cyan-300 flex items-center gap-1.5 cursor-pointer"
           >
             <span>ESC 選單</span>
           </button>
@@ -331,7 +330,7 @@ export const HUD: React.FC<HUDProps> = React.memo(({
 
       {/* BOTTOM-LEFT: Kane Character Health, Shield & Stamina Bars */}
       <div className="absolute bottom-5 left-5 pointer-events-auto">
-        <div className="sci-box p-3 bg-slate-950/90 backdrop-blur-md flex items-center gap-3.5 border-cyan-500/40">
+        <div className="sci-box p-3 bg-slate-950/92 flex items-center gap-3.5 border-cyan-500/40">
           {/* Avatar with Helmet Glow */}
           <div className="relative w-14 h-14 rounded-lg overflow-hidden border-2 border-cyan-400 bg-slate-900 shrink-0 shadow-[0_0_12px_rgba(0,210,255,0.4)]">
             <img
@@ -404,7 +403,7 @@ export const HUD: React.FC<HUDProps> = React.memo(({
       {/* BOTTOM-RIGHT: Weapon Info, Ammo Counter & Weapon Select Slots */}
       <div className="absolute bottom-5 right-5 pointer-events-auto flex flex-col items-end gap-2.5">
         {/* Main Ammo & Weapon Card */}
-        <div className="sci-box p-3.5 bg-slate-950/90 backdrop-blur-md border-cyan-500/40 min-w-[220px]">
+        <div className="sci-box p-3.5 bg-slate-950/92 border-cyan-500/40 min-w-[220px]">
           <div className="flex items-center justify-between border-b border-cyan-500/20 pb-1.5 mb-2 gap-2">
             <span className="font-orbitron font-bold text-xs text-cyan-300 truncate">
               {currentWeapon.name}
@@ -492,7 +491,7 @@ export const HUD: React.FC<HUDProps> = React.memo(({
       </div>
 
       {/* BOTTOM-CENTER: Control Keybinding Tooltips */}
-      <div className="absolute bottom-2 left-1/2 -translate-x-1/2 flex items-center gap-2.5 text-[10px] font-mono text-cyan-400/70 bg-slate-950/85 px-4 py-1 rounded-full border border-cyan-500/30 backdrop-blur-sm shadow-[0_0_10px_rgba(0,0,0,0.5)]">
+      <div className="absolute bottom-2 left-1/2 -translate-x-1/2 flex items-center gap-2.5 text-[10px] font-mono text-cyan-400/70 bg-slate-950/90 px-4 py-1 rounded-full border border-cyan-500/30 shadow-[0_0_10px_rgba(0,0,0,0.5)]">
         <span>[WASD] 移動</span>
         <span>•</span>
         <span>[Shift] 奔跑</span>

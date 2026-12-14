@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { WeaponConfig, PlayerStats, Enemy, MissionChapter, RadioCommsMessage } from '../types/game';
+import { resetWeaponsAmmo } from '../data/weaponsData';
 import { buildZeroFrontArena, ArenaObstacle, ExplosiveBarrel } from './Environment3D';
 import { createProceduralWeaponModel } from './Weapon3D';
 import { createEnemyModel, EnemyMeshWrapper, LaserBulletPool } from './Enemies3D';
@@ -80,8 +81,17 @@ export const FPSGame: React.FC<FPSGameProps> = ({
   const [combatSessionKey, setCombatSessionKey] = useState(0);
 
   // Gameplay States for HUD & Mission Conditions
-  const [hudStats, setHudStats] = useState<PlayerStats>(playerStats);
-  const [currentWeapon, setCurrentWeapon] = useState<WeaponConfig>(weapons[currentWeaponIndex]);
+  const [hudStats, setHudStats] = useState<PlayerStats>(() => ({
+    ...playerStats,
+    hp: playerStats.maxHp,
+    shield: playerStats.maxShield,
+    stamina: playerStats.maxStamina,
+  }));
+  const [combatWeapons, setCombatWeapons] = useState<WeaponConfig[]>(() => resetWeaponsAmmo(weapons));
+  const [currentWeapon, setCurrentWeapon] = useState<WeaponConfig>(() => {
+    const initialList = resetWeaponsAmmo(weapons);
+    return initialList[currentWeaponIndex] || initialList[0];
+  });
   const [enemiesList, setEnemiesList] = useState<Enemy[]>([]);
   const [enemiesKilled, setEnemiesKilled] = useState(0);
   const [timeRemaining, setTimeRemaining] = useState(MISSION_TIME_LIMIT);
@@ -106,53 +116,95 @@ export const FPSGame: React.FC<FPSGameProps> = ({
   const [currentComms, setCurrentComms] = useState<RadioCommsMessage | null>(null);
 
   // Mutable game state in refs to avoid re-mounting Three.js
-  const stateRef = useRef({
-    playerStats: { ...playerStats },
-    currentWeapon: { ...weapons[currentWeaponIndex] },
-    weapons: [...weapons],
-    weaponIdx: currentWeaponIndex,
-    enemiesKilled: 0,
-    totalEnemies: mission.targetCount,
-    timeRemaining: MISSION_TIME_LIMIT,
-    shotsFired: 0,
-    shotsHit: 0,
-    startTime: Date.now(),
-    isAds: false,
-    isReloading: false,
-    reloadTimer: 0,
-    lastShotTime: 0,
-    isPaused: false,
-    isGameOver: false,
-    isMissionComplete: false,
-    hurtTimer: 0,
-    shieldRegenCooldown: 0,
-    recoilImpulse: { x: 0, y: 0, z: 0 },
-    keys: {
-      forward: false,
-      backward: false,
-      left: false,
-      right: false,
-      sprint: false,
-      crouch: false,
-      jump: false,
-    },
-    mouse: {
-      yaw: 0,
-      pitch: 0,
-    },
-    cameraPos: new THREE.Vector3(0, 1.7, 10),
-    velocity: new THREE.Vector3(),
-    onGround: true,
-    isMouseDown: false,
-    hadChamberedRoundOnReload: false,
-  });
+  const stateRef = useRef((() => {
+    const initialWeapons = resetWeaponsAmmo(weapons);
+    return {
+      playerStats: {
+        ...playerStats,
+        hp: playerStats.maxHp,
+        shield: playerStats.maxShield,
+        stamina: playerStats.maxStamina,
+      },
+      currentWeapon: initialWeapons[currentWeaponIndex] || initialWeapons[0],
+      weapons: initialWeapons,
+      weaponIdx: currentWeaponIndex,
+      enemiesKilled: 0,
+      totalEnemies: mission.targetCount,
+      timeRemaining: MISSION_TIME_LIMIT,
+      shotsFired: 0,
+      shotsHit: 0,
+      startTime: Date.now(),
+      isAds: false,
+      isReloading: false,
+      reloadTimer: 0,
+      lastShotTime: 0,
+      isPaused: false,
+      isGameOver: false,
+      isMissionComplete: false,
+      hurtTimer: 0,
+      shieldRegenCooldown: 0,
+      recoilImpulse: { x: 0, y: 0, z: 0 },
+      keys: {
+        forward: false,
+        backward: false,
+        left: false,
+        right: false,
+        sprint: false,
+        crouch: false,
+        jump: false,
+      },
+      mouse: {
+        yaw: 0,
+        pitch: 0,
+      },
+      cameraPos: new THREE.Vector3(0, 1.7, 10),
+      velocity: new THREE.Vector3(),
+      onGround: true,
+      isMouseDown: false,
+      hadChamberedRoundOnReload: false,
+    };
+  })());
 
-  // Keep stateRef synced with props
+  const syncWeaponsUi = () => {
+    const s = stateRef.current;
+    const cloned = s.weapons.map((w) => ({ ...w }));
+    setCombatWeapons(cloned);
+    setCurrentWeapon(cloned[s.weaponIdx] || cloned[0]);
+  };
+
+  const restoreAllWeaponsToMaxAmmo = () => {
+    const s = stateRef.current;
+    const restored = resetWeaponsAmmo(s.weapons);
+    s.weapons = restored;
+    s.currentWeapon = restored[s.weaponIdx] || restored[0];
+    s.isReloading = false;
+    s.reloadTimer = 0;
+    s.hadChamberedRoundOnReload = false;
+    setIsReloading(false);
+    setReloadProgress(0);
+    setCombatWeapons(restored);
+    setCurrentWeapon({ ...s.currentWeapon });
+  };
+
+  // Sync active weapon index & weapon metadata without wiping in-combat ammo
   useEffect(() => {
-    stateRef.current.weapons = weapons;
-    stateRef.current.currentWeapon = weapons[currentWeaponIndex];
-    stateRef.current.weaponIdx = currentWeaponIndex;
-    setCurrentWeapon(weapons[currentWeaponIndex]);
+    const s = stateRef.current;
+    s.weapons = s.weapons.map((existing, idx) => {
+      const incoming = weapons[idx];
+      if (!incoming) return existing;
+      return {
+        ...existing,
+        currentLevel: incoming.currentLevel,
+        unlocked: incoming.unlocked,
+        upgradeCost: incoming.upgradeCost,
+        selectedSkin: incoming.selectedSkin,
+        attachments: { ...incoming.attachments },
+        baseStats: { ...incoming.baseStats },
+      };
+    });
+    s.weaponIdx = currentWeaponIndex;
+    s.currentWeapon = s.weapons[currentWeaponIndex] || s.weapons[0];
+    syncWeaponsUi();
   }, [weapons, currentWeaponIndex]);
 
   // Initial Comms message on mission deployment
@@ -254,19 +306,79 @@ export const FPSGame: React.FC<FPSGameProps> = ({
     scene.add(hemiLight);
 
     // Build Arena Environment
-    const { obstacles, explosiveBarrels, ringObject, rainParticles } = buildZeroFrontArena(scene, mission.environment);
+    const { obstacles, explosiveBarrels, skylineGroup, ringObject, rainParticles } = buildZeroFrontArena(
+      scene,
+      mission.environment
+    );
+    const coverObstacles = obstacles.filter((o) => o.type === 'cover' || o.type === 'crate');
+
+    const isCollidingWithObstacles = (x: number, z: number, radius: number): boolean => {
+      for (let i = 0; i < obstacles.length; i++) {
+        const obs = obstacles[i];
+        if (obs.type === 'explosive_barrel' && !obs.mesh.visible) continue;
+        if (
+          x + radius > obs.box.min.x &&
+          x - radius < obs.box.max.x &&
+          z + radius > obs.box.min.z &&
+          z - radius < obs.box.max.z
+        ) {
+          return true;
+        }
+      }
+      return false;
+    };
+
+    const resolveClearSpawnPos = (baseX: number, baseZ: number, radius: number): { x: number; z: number } => {
+      let x = THREE.MathUtils.clamp(baseX, -42, 42);
+      let z = THREE.MathUtils.clamp(baseZ, -42, 42);
+      if (!isCollidingWithObstacles(x, z, radius)) return { x, z };
+      for (let attempt = 1; attempt <= 12; attempt++) {
+        const angle = (attempt / 12) * Math.PI * 2;
+        const offset = 2.5 + attempt * 0.6;
+        const cx = THREE.MathUtils.clamp(x + Math.cos(angle) * offset, -42, 42);
+        const cz = THREE.MathUtils.clamp(z + Math.sin(angle) * offset, -42, 42);
+        if (!isCollidingWithObstacles(cx, cz, radius)) {
+          return { x: cx, z: cz };
+        }
+      }
+      return { x, z };
+    };
+
+    // Zero-allocation pooled wall impact sparks (shared geometry + 2 materials)
+    const wallSparkGeom = new THREE.SphereGeometry(0.08, 6, 6);
+    const playerSparkMat = new THREE.MeshBasicMaterial({ color: 0x00f0ff });
+    const enemySparkMat = new THREE.MeshBasicMaterial({ color: 0xff3b30 });
+    const wallSparks: { mesh: THREE.Mesh; life: number }[] = [];
+    for (let i = 0; i < 24; i++) {
+      const mesh = new THREE.Mesh(wallSparkGeom, playerSparkMat);
+      mesh.visible = false;
+      scene.add(mesh);
+      wallSparks.push({ mesh, life: 0 });
+    }
+    let sparkCursor = 0;
+    const spawnWallSpark = (point: THREE.Vector3, isEnemy: boolean) => {
+      const spark = wallSparks[sparkCursor];
+      sparkCursor = (sparkCursor + 1) % wallSparks.length;
+      spark.mesh.position.copy(point);
+      spark.mesh.material = isEnemy ? enemySparkMat : playerSparkMat;
+      spark.mesh.scale.setScalar(1.2);
+      spark.life = 0.18;
+      spark.mesh.visible = true;
+    };
 
     // Build Gun Node attached to Camera
     const gunContainer = new THREE.Group();
     camera.add(gunContainer);
 
     let currentGunMesh = createProceduralWeaponModel(stateRef.current.currentWeapon, true);
+    let cachedOpticMesh = currentGunMesh.getObjectByName('optic_attachment') || null;
     gunContainer.add(currentGunMesh);
 
     // Muzzle Flash Point Light
     const muzzleLight = new THREE.PointLight(0x00ffff, 0, 15);
     muzzleLight.position.set(0.18, -0.15, -0.5);
     camera.add(muzzleLight);
+    let muzzleFlashTimer = 0;
 
     // Spawn Enemies accurately according to mission composition
     const enemiesWrappers: EnemyMeshWrapper[] = [];
@@ -304,10 +416,11 @@ export const FPSGame: React.FC<FPSGameProps> = ({
     for (let i = 0; i < totalCount; i++) {
       const angle = (i / Math.max(1, totalCount)) * Math.PI * 1.8 + 0.2;
       const dist = 14 + (i % 4) * 5 + Math.random() * 5;
-      const ex = Math.sin(angle) * dist;
-      const ez = -Math.cos(angle) * dist - 6;
-
       const type = typesToSpawn[i] || 'patrol';
+      const spawnRadius = type === 'titan_boss' ? 1.3 : type === 'heavy' ? 0.9 : 0.75;
+      const clearPos = resolveClearSpawnPos(Math.sin(angle) * dist, -Math.cos(angle) * dist - 6, spawnRadius);
+      const ex = clearPos.x;
+      const ez = clearPos.z;
 
       let enemyName = '巡邏哨兵';
       let maxHp = 65;
@@ -432,7 +545,7 @@ export const FPSGame: React.FC<FPSGameProps> = ({
     const warpLight = new THREE.PointLight(0x00f0ff, 0, 14);
     warpLight.position.set(0, -100, 0);
     scene.add(warpLight);
-    let warpTimer: number | null = null;
+    let warpFlashTimer = 0;
 
     // Function to activate pre-warmed reinforcements dynamically as enemies are eliminated
     const spawnNextReinforcement = () => {
@@ -441,18 +554,26 @@ export const FPSGame: React.FC<FPSGameProps> = ({
 
       const spawnAngle = Math.random() * Math.PI * 2;
       const spawnDist = 18 + Math.random() * 8;
-      inactive.data.x = camera.position.x + Math.sin(spawnAngle) * spawnDist;
-      inactive.data.z = camera.position.z - Math.cos(spawnAngle) * spawnDist;
+      const spawnRadius = inactive.data.type === 'titan_boss' ? 1.3 : inactive.data.type === 'heavy' ? 0.9 : 0.75;
+      const clearPos = resolveClearSpawnPos(
+        camera.position.x + Math.sin(spawnAngle) * spawnDist,
+        camera.position.z - Math.cos(spawnAngle) * spawnDist,
+        spawnRadius
+      );
+      inactive.data.x = clearPos.x;
+      inactive.data.z = clearPos.z;
       inactive.group.position.set(inactive.data.x, 0, inactive.data.z);
       inactive.group.visible = true;
 
       warpLight.position.set(inactive.data.x, 1.5, inactive.data.z);
       warpLight.intensity = 3.5;
-      if (warpTimer) window.clearTimeout(warpTimer);
-      warpTimer = window.setTimeout(() => {
-        warpLight.intensity = 0;
-      }, 300);
+      warpFlashTimer = 0.3;
     };
+
+    // Pre-compile all WebGL shaders once on startup to prevent mid-combat frame stutters
+    if (!isSoftwareGl) {
+      renderer.compile(scene, camera);
+    }
 
     setEnemiesList(enemiesWrappers.filter((w) => w.group.visible).map((w) => w.data));
 
@@ -518,6 +639,7 @@ export const FPSGame: React.FC<FPSGameProps> = ({
     // Reload function
     const startReload = () => {
       const s = stateRef.current;
+      if (s.isGameOver || s.isMissionComplete) return;
       const curW = s.currentWeapon;
       if (!s.isReloading && curW.currentMag < curW.baseStats.magSize && curW.totalReserve > 0) {
         s.isReloading = true;
@@ -551,7 +673,7 @@ export const FPSGame: React.FC<FPSGameProps> = ({
             setIsReloading(false);
             setReloadProgress(0);
             curW.currentMag = 1;
-            setCurrentWeapon({ ...curW });
+            syncWeaponsUi();
             sound.playUiClick();
             s.isMouseDown = true;
             return;
@@ -593,12 +715,13 @@ export const FPSGame: React.FC<FPSGameProps> = ({
       setReloadProgress(0);
       stateRef.current.weaponIdx = idx;
       stateRef.current.currentWeapon = stateRef.current.weapons[idx];
-      setCurrentWeapon(stateRef.current.weapons[idx]);
+      syncWeaponsUi();
       onSelectWeapon(idx);
 
       // Re-create gun mesh
       gunContainer.remove(currentGunMesh);
       currentGunMesh = createProceduralWeaponModel(stateRef.current.weapons[idx], true);
+      cachedOpticMesh = currentGunMesh.getObjectByName('optic_attachment') || null;
       gunContainer.add(currentGunMesh);
       sound.playReload();
     };
@@ -617,9 +740,63 @@ export const FPSGame: React.FC<FPSGameProps> = ({
       switchWeapon(nextIdx);
     };
 
-    // Pre-allocated static Raycaster and screen vector to avoid GC pressure during rapid firing
+    // Pre-allocated static Raycaster, reusable hit buffers, and scratch vectors for zero-GC raycasting
     const sharedRaycaster = new THREE.Raycaster();
     const sharedScreenVec = new THREE.Vector2();
+    const wallHitBuffer: THREE.Intersection[] = [];
+    const targetHitBuffer: THREE.Intersection[] = [];
+    const _wallHitPoint = new THREE.Vector3();
+    const _boxHitPt = new THREE.Vector3();
+    const _enemyCenter = new THREE.Vector3();
+
+    // Fast broadphase wall/ground/skyline raycast (AABB + analytical floor plane before triangle checks)
+    const intersectWallFast = (
+      raycaster: THREE.Raycaster,
+      maxDist: number,
+      checkSkyline: boolean,
+      outPoint: THREE.Vector3
+    ): number => {
+      let nearestDist = maxDist;
+      const ray = raycaster.ray;
+
+      // 1. Analytical ground plane (y = 0, [-80, 80])
+      if (ray.direction.y < -0.0001 && ray.origin.y > 0) {
+        const tGround = -ray.origin.y / ray.direction.y;
+        if (tGround >= 0 && tGround < nearestDist) {
+          const gx = ray.origin.x + ray.direction.x * tGround;
+          const gz = ray.origin.z + ray.direction.z * tGround;
+          if (gx >= -80 && gx <= 80 && gz >= -80 && gz <= 80) {
+            nearestDist = tGround;
+            outPoint.set(gx, 0, gz);
+          }
+        }
+      }
+
+      // 2. Covers & crates with Box3 broadphase
+      for (let i = 0; i < coverObstacles.length; i++) {
+        const obs = coverObstacles[i];
+        if (!ray.intersectBox(obs.box, _boxHitPt)) continue;
+        if (ray.origin.distanceToSquared(_boxHitPt) >= nearestDist * nearestDist) continue;
+        wallHitBuffer.length = 0;
+        raycaster.intersectObject(obs.mesh, true, wallHitBuffer);
+        if (wallHitBuffer.length > 0 && wallHitBuffer[0].distance < nearestDist) {
+          nearestDist = wallHitBuffer[0].distance;
+          outPoint.copy(wallHitBuffer[0].point);
+        }
+      }
+
+      // 3. Distant skyline buildings (only when needed)
+      if (checkSkyline) {
+        wallHitBuffer.length = 0;
+        raycaster.intersectObject(skylineGroup, true, wallHitBuffer);
+        if (wallHitBuffer.length > 0 && wallHitBuffer[0].distance < nearestDist) {
+          nearestDist = wallHitBuffer[0].distance;
+          outPoint.copy(wallHitBuffer[0].point);
+        }
+      }
+
+      return nearestDist;
+    };
 
     // Shooting Mechanics & Raycasting
     const triggerShoot = () => {
@@ -638,7 +815,7 @@ export const FPSGame: React.FC<FPSGameProps> = ({
           setIsReloading(false);
           setReloadProgress(0);
           curW.currentMag = 1;
-          setCurrentWeapon({ ...curW });
+          syncWeaponsUi();
           sound.playUiClick();
         }
         return;
@@ -659,7 +836,7 @@ export const FPSGame: React.FC<FPSGameProps> = ({
       s.lastShotTime = now;
       curW.currentMag -= 1;
       s.shotsFired += 1;
-      setCurrentWeapon({ ...curW });
+      syncWeaponsUi();
 
       // Automatically trigger reload as soon as the last bullet is fired!
       if (curW.currentMag === 0 && curW.totalReserve > 0) {
@@ -677,11 +854,9 @@ export const FPSGame: React.FC<FPSGameProps> = ({
       s.recoilImpulse.y = 0.03;
       s.mouse.pitch += (0.012 + recoilMultiplier) * (s.isAds ? 0.4 : 1.0);
 
-      // Muzzle Flash
+      // Muzzle Flash (decayed in tick loop without setTimeout allocation)
       muzzleLight.intensity = 3.5;
-      setTimeout(() => {
-        muzzleLight.intensity = 0;
-      }, 50);
+      muzzleFlashTimer = 0.05;
 
       // Ballistic Distance Falloff Multiplier Calculator
       const getDistanceDamageMultiplier = (weaponCategory: string, weaponId: string, distance: number): number => {
@@ -728,10 +903,13 @@ export const FPSGame: React.FC<FPSGameProps> = ({
         return Math.max(0.60, 1.0 - ((distance - 32) / 38) * 0.40);
       };
 
+      sharedRaycaster.near = 0;
+      sharedRaycaster.far = 150;
+
       const isShotgun = curW.id === 'SG-4' || curW.category === '霰彈槍';
 
       if (isShotgun) {
-        // SG-4 散彈槍多破片噴射 (8 Pellets) 與明顯距離衰減模擬
+        // SG-4 散彈槍多破片噴射 (8 Pellets) 與明顯距離衰減模擬（會被牆壁/掩體阻擋）
         const pelletCount = 8;
         // 開鏡時喉縮收緊散佈範圍(0.022)，腰射時擴散至寬錐面(0.065)
         const spreadRadius = s.isAds ? 0.022 : 0.065;
@@ -753,46 +931,62 @@ export const FPSGame: React.FC<FPSGameProps> = ({
           sharedScreenVec.set(spreadX, spreadY);
           sharedRaycaster.setFromCamera(sharedScreenVec, camera);
 
-          type HitTarget =
-            | { type: 'barrel'; barrel: ExplosiveBarrel; dist: number }
-            | { type: 'enemy'; ew: EnemyMeshWrapper; dist: number; isHeadshot: boolean };
-          const candidateHits: HitTarget[] = [];
+          // 1. 先偵測最近牆壁/掩體/貨櫃/地面距離（含 AABB 快速過濾）
+          const wallDist = intersectWallFast(sharedRaycaster, 150, true, _wallHitPoint);
 
-          for (const b of explosiveBarrels) {
+          let nearestType: 'none' | 'barrel' | 'enemy' = 'none';
+          let nearestDist = wallDist;
+          let nearestBarrel: ExplosiveBarrel | null = null;
+          let nearestEnemy: EnemyMeshWrapper | null = null;
+          let nearestHeadshot = false;
+
+          for (let bi = 0; bi < explosiveBarrels.length; bi++) {
+            const b = explosiveBarrels[bi];
             if (b.exploded) continue;
-            const intersects = sharedRaycaster.intersectObject(b.mesh, true);
-            if (intersects.length > 0) {
-              candidateHits.push({ type: 'barrel', barrel: b, dist: intersects[0].distance });
+            if (!sharedRaycaster.ray.intersectBox(b.box, _boxHitPt)) continue;
+            if (sharedRaycaster.ray.origin.distanceToSquared(_boxHitPt) >= nearestDist * nearestDist) continue;
+            targetHitBuffer.length = 0;
+            sharedRaycaster.intersectObject(b.mesh, true, targetHitBuffer);
+            if (targetHitBuffer.length > 0 && targetHitBuffer[0].distance < nearestDist) {
+              nearestDist = targetHitBuffer[0].distance;
+              nearestType = 'barrel';
+              nearestBarrel = b;
             }
           }
 
-          for (const ew of enemiesWrappers) {
-            if (ew.data.hp <= 0) continue;
-            const intersects = sharedRaycaster.intersectObject(ew.group, true);
-            if (intersects.length > 0) {
-              const isHeadshot = intersects[0].object === ew.headMesh;
-              candidateHits.push({ type: 'enemy', ew, dist: intersects[0].distance, isHeadshot });
+          for (let ei = 0; ei < enemiesWrappers.length; ei++) {
+            const ew = enemiesWrappers[ei];
+            if (!ew.group.visible || ew.data.hp <= 0) continue;
+            const isBoss = ew.data.type === 'titan_boss';
+            _enemyCenter.set(ew.group.position.x, ew.group.position.y + (isBoss ? 3.2 : 1.3), ew.group.position.z);
+            const maxR2 = isBoss ? 36 : ew.data.type === 'heavy' ? 12 : 7;
+            if (sharedRaycaster.ray.distanceSqToPoint(_enemyCenter) > maxR2) continue;
+            targetHitBuffer.length = 0;
+            sharedRaycaster.intersectObject(ew.group, true, targetHitBuffer);
+            if (targetHitBuffer.length > 0 && targetHitBuffer[0].distance < nearestDist) {
+              nearestDist = targetHitBuffer[0].distance;
+              nearestType = 'enemy';
+              nearestEnemy = ew;
+              nearestHeadshot = targetHitBuffer[0].object === ew.headMesh;
             }
           }
 
-          if (candidateHits.length > 0) {
-            candidateHits.sort((a, b) => a.dist - b.dist);
-            const nearest = candidateHits[0];
-            const distMultiplier = getDistanceDamageMultiplier(curW.category, curW.id, nearest.dist);
-
-            if (nearest.type === 'barrel') {
-              const dmg = basePelletDmg * distMultiplier;
-              const prev = barrelHits.get(nearest.barrel) || { dmg: 0, closestDist: nearest.dist };
-              barrelHits.set(nearest.barrel, { dmg: prev.dmg + dmg, closestDist: Math.min(prev.closestDist, nearest.dist) });
-            } else {
-              const dmg = basePelletDmg * distMultiplier * (nearest.isHeadshot ? 1.8 : 1.0);
-              const prev = enemyHits.get(nearest.ew) || { dmg: 0, hasHeadshot: false, closestDist: nearest.dist };
-              enemyHits.set(nearest.ew, {
-                dmg: prev.dmg + dmg,
-                hasHeadshot: prev.hasHeadshot || nearest.isHeadshot,
-                closestDist: Math.min(prev.closestDist, nearest.dist),
-              });
-            }
+          if (nearestType === 'barrel' && nearestBarrel) {
+            const distMultiplier = getDistanceDamageMultiplier(curW.category, curW.id, nearestDist);
+            const dmg = basePelletDmg * distMultiplier;
+            const prev = barrelHits.get(nearestBarrel) || { dmg: 0, closestDist: nearestDist };
+            barrelHits.set(nearestBarrel, { dmg: prev.dmg + dmg, closestDist: Math.min(prev.closestDist, nearestDist) });
+          } else if (nearestType === 'enemy' && nearestEnemy) {
+            const distMultiplier = getDistanceDamageMultiplier(curW.category, curW.id, nearestDist);
+            const dmg = basePelletDmg * distMultiplier * (nearestHeadshot ? 1.8 : 1.0);
+            const prev = enemyHits.get(nearestEnemy) || { dmg: 0, hasHeadshot: false, closestDist: nearestDist };
+            enemyHits.set(nearestEnemy, {
+              dmg: prev.dmg + dmg,
+              hasHeadshot: prev.hasHeadshot || nearestHeadshot,
+              closestDist: Math.min(prev.closestDist, nearestDist),
+            });
+          } else if (wallDist < 150) {
+            spawnWallSpark(_wallHitPoint, false);
           }
         }
 
@@ -807,6 +1001,7 @@ export const FPSGame: React.FC<FPSGameProps> = ({
             sound.playExplosion();
             b.mesh.visible = false;
             enemiesWrappers.forEach((ew) => {
+              if (!ew.group.visible || ew.data.hp <= 0) return;
               const d = ew.group.position.distanceTo(b.mesh.position);
               if (d < 8) {
                 damageEnemy(ew, 120, false, false);
@@ -829,55 +1024,77 @@ export const FPSGame: React.FC<FPSGameProps> = ({
           triggerHitMarkerEffect(anyHeadshot, displayDmg);
         }
       } else {
-        // 標準單發直射武器 (突擊步槍、衝鋒槍、狙擊步槍、手槍、能量武器)
+        // 標準單發直射武器 (突擊步槍、衝鋒槍、狙擊步槍、手槍、能量武器) - 先比較牆壁、油桶與敵人的最近距離
         sharedScreenVec.set(0, 0);
         sharedRaycaster.setFromCamera(sharedScreenVec, camera);
 
-        // Check explosive barrels first
-        let barrelHit = false;
-        for (const b of explosiveBarrels) {
+        const wallDist = intersectWallFast(sharedRaycaster, 150, true, _wallHitPoint);
+
+        let nearestType: 'none' | 'barrel' | 'enemy' = 'none';
+        let nearestDist = wallDist;
+        let nearestBarrel: ExplosiveBarrel | null = null;
+        let nearestEnemy: EnemyMeshWrapper | null = null;
+        let nearestHeadshot = false;
+
+        for (let bi = 0; bi < explosiveBarrels.length; bi++) {
+          const b = explosiveBarrels[bi];
           if (b.exploded) continue;
-          const intersects = sharedRaycaster.intersectObject(b.mesh, true);
-          if (intersects.length > 0) {
-            const hitDist = intersects[0].distance;
-            const distMultiplier = getDistanceDamageMultiplier(curW.category, curW.id, hitDist);
-            const appliedDmg = Math.round(curW.baseStats.damage * distMultiplier);
-            b.hp -= appliedDmg;
-            triggerHitMarkerEffect(false, appliedDmg);
-            s.shotsHit += 1;
-            barrelHit = true;
-            if (b.hp <= 0) {
-              b.exploded = true;
-              sound.playExplosion();
-              b.mesh.visible = false;
-              enemiesWrappers.forEach((ew) => {
-                const d = ew.group.position.distanceTo(b.mesh.position);
-                if (d < 8) {
-                  damageEnemy(ew, 120, false, false);
-                }
-              });
-            }
-            break;
+          if (!sharedRaycaster.ray.intersectBox(b.box, _boxHitPt)) continue;
+          if (sharedRaycaster.ray.origin.distanceToSquared(_boxHitPt) >= nearestDist * nearestDist) continue;
+          targetHitBuffer.length = 0;
+          sharedRaycaster.intersectObject(b.mesh, true, targetHitBuffer);
+          if (targetHitBuffer.length > 0 && targetHitBuffer[0].distance < nearestDist) {
+            nearestDist = targetHitBuffer[0].distance;
+            nearestType = 'barrel';
+            nearestBarrel = b;
           }
         }
 
-        // Check Enemy bots if no barrel intercepted
-        if (!barrelHit) {
-          for (const ew of enemiesWrappers) {
-            if (ew.data.hp <= 0) continue;
-            const intersects = sharedRaycaster.intersectObject(ew.group, true);
-            if (intersects.length > 0) {
-              s.shotsHit += 1;
-              const hitObj = intersects[0].object;
-              const isHeadshot = hitObj === ew.headMesh;
-              const hitDist = intersects[0].distance;
-              const distMultiplier = getDistanceDamageMultiplier(curW.category, curW.id, hitDist);
-              const damage = Math.max(1, Math.round(curW.baseStats.damage * distMultiplier * (isHeadshot ? 2.5 : 1.0)));
-
-              damageEnemy(ew, damage, isHeadshot, true);
-              break;
-            }
+        for (let ei = 0; ei < enemiesWrappers.length; ei++) {
+          const ew = enemiesWrappers[ei];
+          if (!ew.group.visible || ew.data.hp <= 0) continue;
+          const isBoss = ew.data.type === 'titan_boss';
+          _enemyCenter.set(ew.group.position.x, ew.group.position.y + (isBoss ? 3.2 : 1.3), ew.group.position.z);
+          const maxR2 = isBoss ? 36 : ew.data.type === 'heavy' ? 12 : 7;
+          if (sharedRaycaster.ray.distanceSqToPoint(_enemyCenter) > maxR2) continue;
+          targetHitBuffer.length = 0;
+          sharedRaycaster.intersectObject(ew.group, true, targetHitBuffer);
+          if (targetHitBuffer.length > 0 && targetHitBuffer[0].distance < nearestDist) {
+            nearestDist = targetHitBuffer[0].distance;
+            nearestType = 'enemy';
+            nearestEnemy = ew;
+            nearestHeadshot = targetHitBuffer[0].object === ew.headMesh;
           }
+        }
+
+        if (nearestType === 'barrel' && nearestBarrel) {
+          const distMultiplier = getDistanceDamageMultiplier(curW.category, curW.id, nearestDist);
+          const appliedDmg = Math.round(curW.baseStats.damage * distMultiplier);
+          nearestBarrel.hp -= appliedDmg;
+          triggerHitMarkerEffect(false, appliedDmg);
+          s.shotsHit += 1;
+          if (nearestBarrel.hp <= 0) {
+            nearestBarrel.exploded = true;
+            sound.playExplosion();
+            nearestBarrel.mesh.visible = false;
+            enemiesWrappers.forEach((ew) => {
+              if (!ew.group.visible || ew.data.hp <= 0) return;
+              const d = ew.group.position.distanceTo(nearestBarrel!.mesh.position);
+              if (d < 8) {
+                damageEnemy(ew, 120, false, false);
+              }
+            });
+          }
+        } else if (nearestType === 'enemy' && nearestEnemy) {
+          s.shotsHit += 1;
+          const distMultiplier = getDistanceDamageMultiplier(curW.category, curW.id, nearestDist);
+          const damage = Math.max(
+            1,
+            Math.round(curW.baseStats.damage * distMultiplier * (nearestHeadshot ? 2.5 : 1.0))
+          );
+          damageEnemy(nearestEnemy, damage, nearestHeadshot, true);
+        } else if (wallDist < 150) {
+          spawnWallSpark(_wallHitPoint, false);
         }
       }
     };
@@ -945,9 +1162,23 @@ export const FPSGame: React.FC<FPSGameProps> = ({
       }
     };
 
-    // Victory Handler
+    // Game Over Handler (restores all weapon ammo to original max on death/timeout)
+    const triggerGameOver = (reason: 'hp_zero' | 'timeout') => {
+      const s = stateRef.current;
+      if (s.isGameOver || s.isMissionComplete) return;
+      s.isGameOver = true;
+      s.isMouseDown = false;
+      restoreAllWeaponsToMaxAmmo();
+      setGameOverReason(reason);
+      setIsGameOver(true);
+      document.exitPointerLock?.();
+    };
+
+    // Victory Handler (restores all weapon ammo to original max on stage clear)
     const handleVictory = () => {
       stateRef.current.isMissionComplete = true;
+      stateRef.current.isMouseDown = false;
+      restoreAllWeaponsToMaxAmmo();
       setIsMissionComplete(true);
       document.exitPointerLock?.();
 
@@ -999,29 +1230,100 @@ export const FPSGame: React.FC<FPSGameProps> = ({
     const _gunTarget = new THREE.Vector3();
     const _localTarget = new THREE.Vector3();
     const _axisY = new THREE.Vector3(0, 1, 0);
+    const _prevBulletPos = new THREE.Vector3();
+    const _sniperMuzzle = new THREE.Vector3();
+    const _sniperAimDir = new THREE.Vector3();
+
+    const moveEnemyWithCollision = (ew: EnemyMeshWrapper, dx: number, dz: number) => {
+      const radius = ew.data.type === 'titan_boss' ? 1.3 : ew.data.type === 'heavy' ? 0.9 : 0.7;
+      const nextX = THREE.MathUtils.clamp(ew.group.position.x + dx, -48, 48);
+      if (!isCollidingWithObstacles(nextX, ew.group.position.z, radius)) {
+        ew.group.position.x = nextX;
+      }
+      const nextZ = THREE.MathUtils.clamp(ew.group.position.z + dz, -48, 48);
+      if (!isCollidingWithObstacles(ew.group.position.x, nextZ, radius)) {
+        ew.group.position.z = nextZ;
+      }
+      ew.data.x = ew.group.position.x;
+      ew.data.z = ew.group.position.z;
+    };
 
     const adsTargetPos = new THREE.Vector3(0, -0.1, -0.28);
     const sniperAdsTargetPos = new THREE.Vector3(0, -0.38, -0.32);
     const hipTargetPos = new THREE.Vector3(0.18, -0.18, -0.42);
 
     let hudSyncTimer = 0;
+    let lastHudX = Infinity;
+    let lastHudZ = Infinity;
+    let lastHudYaw = Infinity;
+    let lastHudTimeSec = -1;
+    let lastHudHp = -1;
+    let lastHudShield = -1;
+    let lastHudStamina = -1;
+    let lastReloadPct = -1;
+    let isDisposed = false;
+
+    const afterDraw = (cb: () => void) => {
+      const gl = renderer.getContext() as WebGL2RenderingContext;
+      if (!gl || typeof gl.fenceSync !== 'function') {
+        frameId = window.setTimeout(cb, 80);
+        return;
+      }
+      const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      gl.flush();
+      const poll = () => {
+        if (isDisposed) {
+          if (sync) gl.deleteSync(sync);
+          return;
+        }
+        const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
+        if (state === gl.UNSIGNALED) {
+          frameId = window.setTimeout(poll, 5);
+        } else {
+          if (sync) gl.deleteSync(sync);
+          frameId = window.setTimeout(cb, 80);
+        }
+      };
+      frameId = window.setTimeout(poll, 5);
+    };
+
+    const scheduleNextFrame = () => {
+      if (isDisposed) return;
+      if (isSoftwareGl) {
+        afterDraw(tick);
+      } else {
+        frameId = requestAnimationFrame(tick);
+      }
+    };
 
     const tick = () => {
       const delta = Math.min(clock.getDelta(), 0.1);
       const nowTime = clock.getElapsedTime();
       const s = stateRef.current;
 
+      // Short-circuit gameplay simulation when paused or mission ended
+      if (s.isPaused || s.isGameOver || s.isMissionComplete) {
+        renderer.render(scene, camera);
+        scheduleNextFrame();
+        return;
+      }
+
+      // Decay flash lights cleanly without setTimeout overhead
+      if (muzzleFlashTimer > 0) {
+        muzzleFlashTimer -= delta;
+        if (muzzleFlashTimer <= 0) muzzleLight.intensity = 0;
+      }
+      if (warpFlashTimer > 0) {
+        warpFlashTimer -= delta;
+        if (warpFlashTimer <= 0) warpLight.intensity = 0;
+      }
+
       // Mission Tactical Countdown Timer
-      if (!s.isPaused && !s.isGameOver && !s.isMissionComplete) {
-        s.timeRemaining -= delta;
-        if (s.timeRemaining <= 0) {
-          s.timeRemaining = 0;
-          s.isGameOver = true;
-          setGameOverReason('timeout');
-          setIsGameOver(true);
-          sound.playPlayerHurt(true);
-          document.exitPointerLock?.();
-        }
+      s.timeRemaining -= delta;
+      if (s.timeRemaining <= 0) {
+        s.timeRemaining = 0;
+        sound.playPlayerHurt(true);
+        triggerGameOver('timeout');
       }
 
       // Handle Full-Auto Continuous Fire when mouse held down
@@ -1058,7 +1360,7 @@ export const FPSGame: React.FC<FPSGameProps> = ({
           const transfer = Math.min(needed, s.currentWeapon.totalReserve);
           s.currentWeapon.currentMag += transfer;
           s.currentWeapon.totalReserve -= transfer;
-          setCurrentWeapon({ ...s.currentWeapon });
+          syncWeaponsUi();
         }
       }
 
@@ -1096,27 +1398,14 @@ export const FPSGame: React.FC<FPSGameProps> = ({
 
       if (_moveDir.lengthSq() > 0) {
         _moveDir.normalize();
-        const newX = camera.position.x + _moveDir.x * moveSpeed;
-        const newZ = camera.position.z + _moveDir.z * moveSpeed;
-
-        // Collision check against barriers & crates
-        let collide = false;
         const playerRadius = 0.5;
-        for (const obs of obstacles) {
-          if (
-            newX + playerRadius > obs.box.min.x &&
-            newX - playerRadius < obs.box.max.x &&
-            newZ + playerRadius > obs.box.min.z &&
-            newZ - playerRadius < obs.box.max.z
-          ) {
-            collide = true;
-            break;
-          }
+        const nextX = THREE.MathUtils.clamp(camera.position.x + _moveDir.x * moveSpeed, -48, 48);
+        if (!isCollidingWithObstacles(nextX, camera.position.z, playerRadius)) {
+          camera.position.x = nextX;
         }
-
-        if (!collide) {
-          camera.position.x = newX;
-          camera.position.z = newZ;
+        const nextZ = THREE.MathUtils.clamp(camera.position.z + _moveDir.z * moveSpeed, -48, 48);
+        if (!isCollidingWithObstacles(camera.position.x, nextZ, playerRadius)) {
+          camera.position.z = nextZ;
         }
 
         // Footstep audio pacing
@@ -1135,26 +1424,53 @@ export const FPSGame: React.FC<FPSGameProps> = ({
         s.onGround = true;
       }
 
-      // Throttled UI State Synchronization (25 Hz - saves ~70% React render overhead for buttery smooth gameplay)
+      // Dirty-checked throttled UI State Synchronization (eliminates redundant React renders)
       hudSyncTimer += delta;
-      if (hudSyncTimer >= 0.04) {
+      if (hudSyncTimer >= 0.05) {
         hudSyncTimer = 0;
-        setPlayerPos({
-          x: camera.position.x,
-          z: camera.position.z,
-          angle: s.mouse.yaw,
-        });
+
+        if (
+          Math.abs(camera.position.x - lastHudX) > 0.04 ||
+          Math.abs(camera.position.z - lastHudZ) > 0.04 ||
+          Math.abs(s.mouse.yaw - lastHudYaw) > 0.015
+        ) {
+          lastHudX = camera.position.x;
+          lastHudZ = camera.position.z;
+          lastHudYaw = s.mouse.yaw;
+          setPlayerPos({
+            x: camera.position.x,
+            z: camera.position.z,
+            angle: s.mouse.yaw,
+          });
+        }
 
         if (s.isReloading) {
           const totalTime = s.currentWeapon.baseStats.reloadTime;
-          setReloadProgress(Math.max(0, Math.min(1, 1 - s.reloadTimer / totalTime)));
+          const pct = Math.round(Math.max(0, Math.min(1, 1 - s.reloadTimer / totalTime)) * 50) / 50;
+          if (pct !== lastReloadPct) {
+            lastReloadPct = pct;
+            setReloadProgress(pct);
+          }
+        } else if (lastReloadPct !== -1) {
+          lastReloadPct = -1;
         }
 
-        if (s.playerStats.shield < s.playerStats.maxShield || s.playerStats.stamina < s.playerStats.maxStamina) {
+        if (
+          Math.abs(s.playerStats.hp - lastHudHp) >= 0.5 ||
+          Math.abs(s.playerStats.shield - lastHudShield) >= 0.5 ||
+          Math.abs(s.playerStats.stamina - lastHudStamina) >= 0.5
+        ) {
+          lastHudHp = s.playerStats.hp;
+          lastHudShield = s.playerStats.shield;
+          lastHudStamina = s.playerStats.stamina;
           setHudStats({ ...s.playerStats });
         }
 
-        setTimeRemaining(Math.max(0, Math.ceil(s.timeRemaining)));
+        const nextSec = Math.max(0, Math.ceil(s.timeRemaining));
+        if (nextSec !== lastHudTimeSec) {
+          lastHudTimeSec = nextSec;
+          setTimeRemaining(nextSec);
+        }
       }
 
       // 7. Dynamic Optical Zoom FOV & Sight Alignment
@@ -1200,10 +1516,9 @@ export const FPSGame: React.FC<FPSGameProps> = ({
       s.recoilImpulse.z = THREE.MathUtils.damp(s.recoilImpulse.z, 0, 15, delta);
       s.recoilImpulse.y = THREE.MathUtils.damp(s.recoilImpulse.y, 0, 15, delta);
 
-      // Update 3D optic attachment visibility:
-      const opticMesh = currentGunMesh.getObjectByName('optic_attachment');
-      if (opticMesh) {
-        opticMesh.visible = !(s.isAds && !isSniperScope);
+      // Update cached 3D optic attachment visibility:
+      if (cachedOpticMesh) {
+        cachedOpticMesh.visible = !(s.isAds && !isSniperScope);
       }
 
       _gunTarget.set(
@@ -1213,9 +1528,21 @@ export const FPSGame: React.FC<FPSGameProps> = ({
       );
       gunContainer.position.lerp(_gunTarget, 14 * delta);
 
+      // 7.5 Update Pooled Wall Impact Sparks
+      for (let i = 0; i < wallSparks.length; i++) {
+        const spark = wallSparks[i];
+        if (!spark.mesh.visible) continue;
+        spark.life -= delta;
+        if (spark.life <= 0) {
+          spark.mesh.visible = false;
+        } else {
+          spark.mesh.scale.setScalar(Math.max(0.15, (spark.life / 0.18) * 1.2));
+        }
+      }
+
       // 8. Enemy AI Update Loop
       enemiesWrappers.forEach((ew) => {
-        if (ew.data.hp <= 0) return;
+        if (!ew.group.visible || ew.data.hp <= 0) return;
 
         // Make floating health bar billboard face camera
         if (ew.healthBarObj) {
@@ -1239,11 +1566,14 @@ export const FPSGame: React.FC<FPSGameProps> = ({
               ew.kamikazeCore.scale.setScalar(pulse);
             }
 
-            // Rapid sprint directly at player
-            _dir.subVectors(camera.position, ew.group.position).normalize();
-            ew.group.position.addScaledVector(_dir, ew.data.speed * delta);
-            ew.data.x = ew.group.position.x;
-            ew.data.z = ew.group.position.z;
+            // Rapid sprint directly at player (flattened XZ + obstacle wall-sliding)
+            _dir.subVectors(camera.position, ew.group.position);
+            _dir.y = 0;
+            if (_dir.lengthSq() > 0.0001) {
+              _dir.normalize();
+              const stepDist = ew.data.speed * delta;
+              moveEnemyWithCollision(ew, _dir.x * stepDist, _dir.z * stepDist);
+            }
 
             // Suicide Detonation within close proximity
             if (distToPlayer <= 2.6) {
@@ -1261,10 +1591,7 @@ export const FPSGame: React.FC<FPSGameProps> = ({
               } else {
                 s.playerStats.hp = Math.max(0, s.playerStats.hp - ew.data.damage);
                 if (s.playerStats.hp <= 0) {
-                  s.isGameOver = true;
-                  setGameOverReason('hp_zero');
-                  setIsGameOver(true);
-                  document.exitPointerLock?.();
+                  triggerGameOver('hp_zero');
                 }
               }
 
@@ -1294,16 +1621,34 @@ export const FPSGame: React.FC<FPSGameProps> = ({
           else if (ew.data.type === 'sniper') {
             // Sniper maintains vantage distance, repositioning if player gets too close
             if (distToPlayer < 12) {
-              _backDir.subVectors(ew.group.position, camera.position).normalize();
-              ew.group.position.addScaledVector(_backDir, ew.data.speed * delta);
-              ew.data.x = ew.group.position.x;
-              ew.data.z = ew.group.position.z;
+              _backDir.subVectors(ew.group.position, camera.position);
+              _backDir.y = 0;
+              if (_backDir.lengthSq() > 0.0001) {
+                _backDir.normalize();
+                const stepDist = ew.data.speed * delta;
+                moveEnemyWithCollision(ew, _backDir.x * stepDist, _backDir.z * stepDist);
+              }
             }
 
-            // Real-time red targeting laser pointing directly at the player
+            // Real-time red targeting laser clamped by cover / walls (using fast broadphase)
             if (ew.sniperLaserLine) {
+              _sniperMuzzle.set(ew.group.position.x, ew.group.position.y + 1.45, ew.group.position.z);
               _localTarget.copy(camera.position);
               _localTarget.y -= 0.1;
+
+              _sniperAimDir.subVectors(_localTarget, _sniperMuzzle);
+              const aimDist = _sniperAimDir.length();
+              if (aimDist > 0.001) {
+                _sniperAimDir.divideScalar(aimDist);
+                sharedRaycaster.set(_sniperMuzzle, _sniperAimDir);
+                sharedRaycaster.near = 0;
+                sharedRaycaster.far = aimDist;
+                const hitD = intersectWallFast(sharedRaycaster, aimDist, false, _wallHitPoint);
+                if (hitD < aimDist) {
+                  _localTarget.copy(_wallHitPoint);
+                }
+              }
+
               ew.group.worldToLocal(_localTarget);
               const posAttr = ew.sniperLaserLine.geometry.attributes.position;
               posAttr.setXYZ(1, _localTarget.x, _localTarget.y, _localTarget.z);
@@ -1332,10 +1677,13 @@ export const FPSGame: React.FC<FPSGameProps> = ({
 
             // Hover and orbit behind friendly bots, keeping distance from player
             if (distToPlayer > 14) {
-              _dir.subVectors(camera.position, ew.group.position).normalize();
-              ew.group.position.addScaledVector(_dir, ew.data.speed * delta);
-              ew.data.x = ew.group.position.x;
-              ew.data.z = ew.group.position.z;
+              _dir.subVectors(camera.position, ew.group.position);
+              _dir.y = 0;
+              if (_dir.lengthSq() > 0.0001) {
+                _dir.normalize();
+                const stepDist = ew.data.speed * delta;
+                moveEnemyWithCollision(ew, _dir.x * stepDist, _dir.z * stepDist);
+              }
             }
 
             // Nanite Healing Pulse on wounded teammates
@@ -1373,10 +1721,13 @@ export const FPSGame: React.FC<FPSGameProps> = ({
 
             // High speed flanking movement
             if (distToPlayer > 4.5) {
-              _dir.subVectors(camera.position, ew.group.position).normalize();
-              ew.group.position.addScaledVector(_dir, ew.data.speed * delta);
-              ew.data.x = ew.group.position.x;
-              ew.data.z = ew.group.position.z;
+              _dir.subVectors(camera.position, ew.group.position);
+              _dir.y = 0;
+              if (_dir.lengthSq() > 0.0001) {
+                _dir.normalize();
+                const stepDist = ew.data.speed * delta;
+                moveEnemyWithCollision(ew, _dir.x * stepDist, _dir.z * stepDist);
+              }
             }
 
             // Plasma Blade Slash / Dual Bolt attack
@@ -1395,10 +1746,13 @@ export const FPSGame: React.FC<FPSGameProps> = ({
           else {
             const minHoldDist = ew.data.type === 'titan_boss' ? 10 : ew.data.type === 'heavy' ? 7 : 8;
             if (distToPlayer > minHoldDist) {
-              _dir.subVectors(camera.position, ew.group.position).normalize();
-              ew.group.position.addScaledVector(_dir, ew.data.speed * delta);
-              ew.data.x = ew.group.position.x;
-              ew.data.z = ew.group.position.z;
+              _dir.subVectors(camera.position, ew.group.position);
+              _dir.y = 0;
+              if (_dir.lengthSq() > 0.0001) {
+                _dir.normalize();
+                const stepDist = ew.data.speed * delta;
+                moveEnemyWithCollision(ew, _dir.x * stepDist, _dir.z * stepDist);
+              }
             }
 
             // Attack cooldown & fire laser
@@ -1420,14 +1774,58 @@ export const FPSGame: React.FC<FPSGameProps> = ({
         }
       });
 
-      // 9. Update Enemy Laser Projectiles via Zero-Allocation Object Pool
+      // 9. Update Enemy Laser Projectiles via Zero-Allocation Object Pool (Blocked by Walls/Covers/Crates/Floor)
       for (let i = 0; i < laserBulletPool.bullets.length; i++) {
         const b = laserBulletPool.bullets[i];
         if (!b.active) continue;
 
+        _prevBulletPos.copy(b.mesh.position);
         const step = b.speed * delta;
         b.mesh.position.addScaledVector(b.direction, step);
         b.distanceTraveled += step;
+
+        // Ground impact check
+        if (b.mesh.position.y <= 0.05) {
+          _wallHitPoint.copy(b.mesh.position);
+          _wallHitPoint.y = 0.05;
+          b.active = false;
+          b.mesh.visible = false;
+          spawnWallSpark(_wallHitPoint, true);
+          continue;
+        }
+
+        // Continuous swept raycast with Box3 broadphase against covers, crates, unexploded barrels & skyline edge
+        const rayMax = step + 0.35;
+        sharedRaycaster.set(_prevBulletPos, b.direction);
+        sharedRaycaster.near = 0;
+        sharedRaycaster.far = rayMax;
+
+        const nearEdge =
+          Math.abs(_prevBulletPos.x) > 40 || Math.abs(_prevBulletPos.z) > 40;
+        let wallHitDist = intersectWallFast(sharedRaycaster, rayMax, nearEdge, _wallHitPoint);
+
+        for (let bi = 0; bi < explosiveBarrels.length; bi++) {
+          const barrel = explosiveBarrels[bi];
+          if (barrel.exploded) continue;
+          if (!sharedRaycaster.ray.intersectBox(barrel.box, _boxHitPt)) continue;
+          if (sharedRaycaster.ray.origin.distanceToSquared(_boxHitPt) >= wallHitDist * wallHitDist) continue;
+          wallHitBuffer.length = 0;
+          sharedRaycaster.intersectObject(barrel.mesh, true, wallHitBuffer);
+          if (wallHitBuffer.length > 0 && wallHitBuffer[0].distance < wallHitDist) {
+            wallHitDist = wallHitBuffer[0].distance;
+            _wallHitPoint.copy(wallHitBuffer[0].point);
+          }
+        }
+
+        const distToPlayerFromPrev = _prevBulletPos.distanceTo(camera.position);
+
+        // If a wall or cover blocks the shot BEFORE reaching the player, intercept the projectile here
+        if (wallHitDist < rayMax && wallHitDist <= distToPlayerFromPrev) {
+          b.active = false;
+          b.mesh.visible = false;
+          spawnWallSpark(_wallHitPoint, true);
+          continue;
+        }
 
         // Check Hit on Player
         if (b.mesh.position.distanceTo(camera.position) < 1.2) {
@@ -1445,12 +1843,17 @@ export const FPSGame: React.FC<FPSGameProps> = ({
           } else {
             s.playerStats.hp = Math.max(0, s.playerStats.hp - b.damage);
             if (s.playerStats.hp <= 0) {
-              s.isGameOver = true;
-              setGameOverReason('hp_zero');
-              setIsGameOver(true);
-              document.exitPointerLock?.();
+              triggerGameOver('hp_zero');
             }
           }
+          continue;
+        }
+
+        // Wall hit past player or along flight path
+        if (wallHitDist < rayMax) {
+          b.active = false;
+          b.mesh.visible = false;
+          spawnWallSpark(_wallHitPoint, true);
           continue;
         }
 
@@ -1460,13 +1863,14 @@ export const FPSGame: React.FC<FPSGameProps> = ({
           b.mesh.visible = false;
         }
       }
+      sharedRaycaster.far = Infinity;
 
       // Render Scene
       renderer.render(scene, camera);
-      frameId = requestAnimationFrame(tick);
+      scheduleNextFrame();
     };
 
-    frameId = requestAnimationFrame(tick);
+    scheduleNextFrame();
 
     const onResize = () => {
       if (!mount) return;
@@ -1479,7 +1883,9 @@ export const FPSGame: React.FC<FPSGameProps> = ({
     window.addEventListener('resize', onResize);
 
     return () => {
+      isDisposed = true;
       cancelAnimationFrame(frameId);
+      clearTimeout(frameId);
       window.removeEventListener('mousemove', onMouseMove);
       window.removeEventListener('mousedown', onMouseDown);
       window.removeEventListener('mouseup', onMouseUp);
@@ -1492,6 +1898,9 @@ export const FPSGame: React.FC<FPSGameProps> = ({
       renderer.domElement.removeEventListener('contextmenu', onContextMenu);
       document.exitPointerLock?.();
       laserBulletPool.dispose();
+      wallSparkGeom.dispose();
+      playerSparkMat.dispose();
+      enemySparkMat.dispose();
       renderer.dispose();
       if (mount && renderer.domElement.parentElement === mount) {
         mount.removeChild(renderer.domElement);
@@ -1524,6 +1933,7 @@ export const FPSGame: React.FC<FPSGameProps> = ({
     stateRef.current.isMissionComplete = false;
     stateRef.current.isPaused = false;
     stateRef.current.timeRemaining = MISSION_TIME_LIMIT;
+    restoreAllWeaponsToMaxAmmo();
     setCombatSessionKey((prev) => prev + 1);
   };
 
@@ -1560,7 +1970,7 @@ export const FPSGame: React.FC<FPSGameProps> = ({
       <HUD
         playerStats={hudStats}
         currentWeapon={currentWeapon}
-        allWeapons={weapons}
+        allWeapons={combatWeapons}
         mission={mission}
         enemies={enemiesList}
         enemiesKilled={enemiesKilled}
@@ -1582,7 +1992,7 @@ export const FPSGame: React.FC<FPSGameProps> = ({
       {/* Pointer Lock Help Banner when mouse unlocked */}
       {!isPaused && !isMissionComplete && !isGameOver && (
         <div className="absolute top-2 left-1/2 -translate-x-1/2 pointer-events-none z-20">
-          <div className="px-3 py-1 rounded bg-slate-950/70 border border-cyan-400/30 text-[10px] font-mono text-cyan-300 backdrop-blur-sm">
+          <div className="px-3 py-1 rounded bg-slate-950/85 border border-cyan-400/30 text-[10px] font-mono text-cyan-300">
             點擊畫面鎖定視角 // CLICK TO LOCK AIM
           </div>
         </div>
@@ -1611,7 +2021,7 @@ export const FPSGame: React.FC<FPSGameProps> = ({
 
       {/* Game Over Defeat Screen (勝敗畫面 - 失敗) */}
       {isGameOver && (
-        <div className="fixed inset-0 z-50 bg-red-950/85 backdrop-blur-md flex items-center justify-center p-4 select-none">
+        <div className="fixed inset-0 z-50 bg-red-950/90 flex items-center justify-center p-4 select-none">
           <div className="sci-box max-w-md w-full p-6 text-center border-red-500 shadow-[0_0_60px_rgba(239,68,68,0.5)]">
             <div className="inline-block px-3 py-1 bg-red-500/20 border border-red-500/60 rounded text-[11px] font-orbitron font-bold text-red-400 mb-3 tracking-widest">
               MISSION FAILED // 作戰失敗
@@ -1653,7 +2063,7 @@ export const FPSGame: React.FC<FPSGameProps> = ({
 
       {/* Pause Menu Overlay */}
       {isPaused && (
-        <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-slate-950/88 flex items-center justify-center p-4">
           <div className="sci-box max-w-sm w-full p-6 text-center border-cyan-400 shadow-[0_0_40px_rgba(0,210,255,0.3)]">
             <h2 className="font-orbitron font-bold text-xl text-cyan-200 mb-4">
               作戰暫停 (TACTICAL PAUSE)

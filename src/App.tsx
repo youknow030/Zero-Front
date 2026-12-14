@@ -10,7 +10,7 @@ import { MissionSelect } from './components/MissionSelect';
 import { WeaponInspector } from './components/WeaponInspector';
 import { CharacterSheet } from './components/CharacterSheet';
 import { SettingsModal } from './components/SettingsModal';
-import { INITIAL_WEAPONS, ATTACHMENTS_DATA } from './data/weaponsData';
+import { INITIAL_WEAPONS, cloneWeapons } from './data/weaponsData';
 import { MISSIONS_DATA } from './data/missionsData';
 import { WeaponConfig, PlayerStats, GameSettings, MissionChapter } from './types/game';
 import { sound } from './utils/audio';
@@ -34,8 +34,8 @@ export default function App() {
     gears: 850, // Starting scrap gears to upgrade weapons right away!
   });
 
-  // Weapons State
-  const [weapons, setWeapons] = useState<WeaponConfig[]>(INITIAL_WEAPONS);
+  // Weapons State (deep-cloned so INITIAL_WEAPONS remains immutable as original max reference)
+  const [weapons, setWeapons] = useState<WeaponConfig[]>(() => cloneWeapons(INITIAL_WEAPONS));
   const [currentWeaponIndex, setCurrentWeaponIndex] = useState(0);
 
   // Active Mission
@@ -164,6 +164,7 @@ export default function App() {
       {/* 2. 3D First-Person Combat Gameplay */}
       {currentView === 'game' && (
         <FPSGame
+          key={activeMission.id}
           mission={activeMission}
           weapons={weapons}
           currentWeaponIndex={currentWeaponIndex}

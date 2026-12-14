@@ -17,11 +17,14 @@ export interface ExplosiveBarrel {
 export function buildZeroFrontArena(scene: THREE.Scene, environmentType: string = 'industrial'): {
   obstacles: ArenaObstacle[];
   explosiveBarrels: ExplosiveBarrel[];
+  solidWallMeshes: THREE.Object3D[];
+  skylineGroup: THREE.Group;
   ringObject: THREE.Group;
   rainParticles: THREE.Points;
 } {
   const obstacles: ArenaObstacle[] = [];
   const explosiveBarrels: ExplosiveBarrel[] = [];
+  const solidWallMeshes: THREE.Object3D[] = [];
 
   // 1. Generate Environment-Specific Ground Texture & Canvas
   const groundCanvas = document.createElement('canvas');
@@ -277,6 +280,9 @@ export function buildZeroFrontArena(scene: THREE.Scene, environmentType: string 
   ground.rotation.x = -Math.PI / 2;
   ground.receiveShadow = true;
   scene.add(ground);
+  ground.updateMatrixWorld(true);
+  ground.matrixAutoUpdate = false;
+  solidWallMeshes.push(ground);
 
   // Materials for obstacles
   const concreteMat = new THREE.MeshStandardMaterial({
@@ -322,7 +328,11 @@ export function buildZeroFrontArena(scene: THREE.Scene, environmentType: string 
     scene.add(group);
 
     const box = new THREE.Box3().setFromObject(group);
+    group.traverse((child) => {
+      child.matrixAutoUpdate = false;
+    });
     obstacles.push({ mesh: group, box, type: 'cover' });
+    solidWallMeshes.push(group);
   };
 
   // Helper to add military cargo crate
@@ -346,7 +356,11 @@ export function buildZeroFrontArena(scene: THREE.Scene, environmentType: string 
     scene.add(group);
 
     const box = new THREE.Box3().setFromObject(group);
+    group.traverse((child) => {
+      child.matrixAutoUpdate = false;
+    });
     obstacles.push({ mesh: group, box, type: 'crate' });
+    solidWallMeshes.push(group);
   };
 
   // Helper to add explosive barrel
@@ -364,6 +378,9 @@ export function buildZeroFrontArena(scene: THREE.Scene, environmentType: string 
     mesh.add(bandMesh);
 
     const box = new THREE.Box3().setFromObject(mesh);
+    mesh.traverse((child) => {
+      child.matrixAutoUpdate = false;
+    });
     const barrelData = { mesh, box, hp: 25, exploded: false };
     explosiveBarrels.push(barrelData);
     obstacles.push({ mesh, box, type: 'explosive_barrel', hp: 25 });
@@ -428,6 +445,11 @@ export function buildZeroFrontArena(scene: THREE.Scene, environmentType: string 
     }
   }
   scene.add(skylineGroup);
+  skylineGroup.updateMatrixWorld(true);
+  skylineGroup.traverse((child) => {
+    child.matrixAutoUpdate = false;
+  });
+  solidWallMeshes.push(skylineGroup);
 
   // Iconic Central Sci-Fi Structure (Torus / Anomaly Ring)
   const ringGroup = new THREE.Group();
@@ -488,5 +510,5 @@ export function buildZeroFrontArena(scene: THREE.Scene, environmentType: string 
   const rainParticles = new THREE.Points(particleGeom, rainMat);
   scene.add(rainParticles);
 
-  return { obstacles, explosiveBarrels, ringObject: ringGroup, rainParticles };
+  return { obstacles, explosiveBarrels, solidWallMeshes, skylineGroup, ringObject: ringGroup, rainParticles };
 }
